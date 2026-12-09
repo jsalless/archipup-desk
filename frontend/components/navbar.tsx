@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { TiHome } from "react-icons/ti";
 import { FaFolderOpen } from "react-icons/fa";
 import { BsFillPeopleFill } from "react-icons/bs";
-import { FiLogOut } from "react-icons/fi";
+import { FiActivity, FiLogOut } from "react-icons/fi";
 import { toast } from "react-toastify";
 import Image from "next/image";
 
@@ -58,16 +58,17 @@ export function Navbar() {
   const isHomeActive = pathname === "/home" || pathname === "/";
   const isEquipesActive = pathname?.startsWith("/equipes");
   const isProjetosActive = pathname?.startsWith("/projetos");
+  const isOperationalActive = pathname?.startsWith("/operacional");
 
   return (
       <nav className="w-64 h-screen sticky top-0 bg-[#1a1a1a] text-white flex flex-col pt-8 border-r border-zinc-800 shrink-0 z-30 select-none overflow-hidden">
       <div className="px-6 mb-8 flex items-center justify-center shrink-0">
-        <div className="w-48 h-auto flex items-center justify-center relative">
+        <div className="w-52 h-auto flex items-center justify-center relative">
           <Image
             src="/Logo.svg"
             alt="Partner Logo"
-            width={192}
-            height={192}
+            width={208}
+            height={208}
             className="w-full h-auto object-contain"
             style={{ width: "100%", height: "auto" }}
             priority
@@ -108,6 +109,17 @@ export function Navbar() {
         >
           <FaFolderOpen size={20} />
           <span>Projetos</span>
+        </Link>
+        <Link
+          href="/operacional"
+          className={`flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors font-medium ${
+            isOperationalActive
+              ? "bg-brand-blue text-white"
+              : "text-zinc-300 hover:text-white hover:bg-zinc-800"
+          }`}
+        >
+          <FiActivity size={20} />
+          <span>Operacional</span>
         </Link>
       </div>
 

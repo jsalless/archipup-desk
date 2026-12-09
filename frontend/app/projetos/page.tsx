@@ -110,18 +110,6 @@ export default function ProjetosPage() {
         >
           PROJETOS
         </h1>
-
-        {/* Illustration */}
-        <div className="absolute right-2 md:right-14 bottom-0 z-10 w-[380px] md:w-[650px] pointer-events-none">
-          <Image
-            src="/ProjetosPartner.svg"
-            alt="Personagens Projetos Partner"
-            width={900}
-            height={700}
-            className="w-full h-auto object-contain object-bottom drop-shadow-2xl"
-            priority
-          />
-        </div>
       </div>
 
       {/* Main Content Area */}

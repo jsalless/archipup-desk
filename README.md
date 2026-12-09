@@ -165,6 +165,21 @@ cd partner
 
    Imagens de projetos são armazenadas no bucket público `project-cover-images`, criado automaticamente no primeiro upload. São aceitos arquivos JPG, PNG e WebP de até 4 MB.
 
+### Dashboard Operacional do Roblox
+
+O dashboard `/operacional` consulta DAU (jogadores ativos por dia) e receita diária em Robux pela [API Analytics do Roblox Open Cloud](https://create.roblox.com/docs/cloud/guides/analytics). Para habilitar:
+
+1. No Creator Hub, crie uma API key com acesso às experiências e permissão `universe.analytics:read`.
+2. Copie o Universe ID de cada experiência no Creator Hub.
+3. Configure estas variáveis somente no ambiente do backend (`backend/.env` local ou variáveis do Render):
+
+   ```env
+   ROBLOX_API_KEY="<sua-chave>"
+   ROBLOX_PROJECT_UNIVERSES_JSON='{"Bonk a Critter":"10780238373"}'
+   ```
+
+   A chave Roblox é secreta: não a coloque no frontend nem a envie pelo chat. O mapa aceita o ID do projeto Partner ou o nome exato do projeto como chave; nomes precisam ser únicos. O dashboard permite filtrar por projeto e período.
+
 6. *(Opcional)* Popule o banco com dados de teste ricos para Power BI / Analytics:
    ```bash
    python -m app.seed

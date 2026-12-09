@@ -21,9 +21,23 @@ ALLOWED_ORIGINS_STR = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http:/
 ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS_STR.split(",") if origin.strip()]
 
 # Remove aspas caso tenham sido coladas no painel do Render/Vercel
-for env_key in ["DATABASE_URL", "DIRECT_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"]:
+for env_key in [
+    "DATABASE_URL",
+    "DIRECT_URL",
+    "SUPABASE_URL",
+    "SUPABASE_PUBLISHABLE_KEY",
+    "SUPABASE_SECRET_KEY",
+    "ROBLOX_API_KEY",
+    "ROBLOX_PROJECT_UNIVERSES_JSON",
+]:
     raw_val = os.environ.get(env_key)
     if raw_val:
         cleaned = raw_val.strip().strip('"').strip("'")
         os.environ[env_key] = cleaned
+
+ROBLOX_API_KEY = os.getenv("ROBLOX_API_KEY", "")
+ROBLOX_PROJECT_UNIVERSES_JSON = os.getenv(
+    "ROBLOX_PROJECT_UNIVERSES_JSON",
+    '{"Bonk a Critter":"10780238373"}',
+)
 

@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Partner",
-  description: "Partner — Gestão Ágil, Equipes & Dashboard Executivo",
+  title: "Archipup Desk",
+  description: "Archipup Desk — Gestão Ágil, Equipes & Dashboard Executivo",
   icons: {
     icon: "/Favicon.svg",
     shortcut: "/Favicon.svg",
