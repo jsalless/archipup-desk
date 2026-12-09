@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+  --brand-blue: #16587b;
+  --brand-blue-deep: #16587b;
+  --brand-rock: #84b3ce;
+  --brand-rock-deep: #16587b;
+  --brand-cream: #f5eedd;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-brand-blue: var(--brand-blue);
+  --color-brand-blue-deep: var(--brand-blue-deep);
+  --color-brand-rock: var(--brand-rock);
+  --color-brand-rock-deep: var(--brand-rock-deep);
+  --color-brand-cream: var(--brand-cream);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+

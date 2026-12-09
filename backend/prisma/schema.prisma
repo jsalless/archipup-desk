@@ -1,0 +1,148 @@
+generator client {
+  provider             = "prisma-client-py"
+  interface            = "asyncio"
+  recursive_type_depth = "5"
+  output               = "../app/prisma_client"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id            String         @id @default(uuid())
+  email         String         @unique
+  firstName     String         @map("first_name")
+  lastName      String         @map("last_name")
+  role          String         @default("cliente")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  avatarUrl     String?        @default("/Avatar1.svg") @map("avatar_url")
+  defaultAvatar String?        @default("/Avatar1.svg") @map("default_avatar")
+  notifications Notification[]
+  tasks         Task[]
+  messages      TeamMessage[]
+  ownedTeams    Team[]         @relation("TeamOwner")
+  teams         Team[]         @relation("TeamMembers")
+
+  @@map("users")
+}
+
+model Project {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  imageUrl    String?  @map("image_url")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  kanbans     kanbans?
+  teams       Team[]
+
+  @@map("projects")
+}
+
+model Team {
+  id          String        @id @default(uuid())
+  name        String
+  description String?
+  projectId   String        @map("project_id")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  ownerId     String        @map("owner_id")
+  isPrivate   Boolean       @default(false) @map("is_private")
+  avatarUrl   String?       @map("avatar_url")
+  channels    TeamChannel[]
+  messages    TeamMessage[]
+  owner       User          @relation("TeamOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  project     Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  members     User[]        @relation("TeamMembers")
+
+  @@index([projectId], map: "idx_teams_project_id")
+  @@map("teams")
+}
+
+model TeamChannel {
+  id          String   @id @default(uuid())
+  teamId      String   @map("team_id")
+  name        String
+  description String?
+  isDefault   Boolean  @default(false) @map("is_default")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  team        Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, name])
+  @@index([teamId])
+  @@map("team_channels")
+}
+
+model TeamMessage {
+  id        String   @id @default(uuid())
+  teamId    String   @map("team_id")
+  userId    String   @map("user_id")
+  content   String
+  channel   String   @default("geral")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([teamId, channel, createdAt])
+  @@index([userId], map: "idx_team_messages_user_id")
+  @@map("team_messages")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  title     String
+  message   String
+  type      String   @default("team_message")
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read, createdAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model Task {
+  id          String    @id @default(uuid())
+  kanban_id   String
+  title       String
+  description String?
+  status      String    @default("todo")
+  priority    String    @default("medium")
+  due_date    DateTime?
+  assigneeId  String?   @map("assignee_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  assignee    User?     @relation(fields: [assigneeId], references: [id])
+  kanbans     kanbans   @relation(fields: [kanban_id], references: [id], onDelete: Cascade)
+
+  @@index([assigneeId])
+  @@index([assigneeId], map: "idx_tasks_assignee_id")
+  @@index([due_date], map: "idx_tasks_due_date")
+  @@index([kanban_id], map: "idx_tasks_kanban_id")
+  @@index([status], map: "idx_tasks_status")
+  @@index([kanban_id])
+  @@index([kanban_id, status])
+  @@map("tasks")
+}
+
+model kanbans {
+  id         String   @id
+  project_id String   @unique
+  created_at DateTime @default(now())
+  updated_at DateTime
+  projects   Project  @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  tasks      Task[]
+
+  @@index([project_id], map: "idx_kanbans_project_id")
+  @@index([project_id])
+}
