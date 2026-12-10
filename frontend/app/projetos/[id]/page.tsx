@@ -748,6 +748,14 @@ export default function ProjectKanbanPage() {
     });
   }, [tasks, searchTerm, priorityFilter]);
 
+  const formatDueDate = (dateStr: string) => {
+    const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (match) {
+      return `${match[3]}/${match[2]}/${match[1]}`;
+    }
+    return dateStr;
+  };
+
   const getPriorityBadge = (priority: TaskPriority) => {
     switch (priority) {
       case "high":
@@ -1047,9 +1055,9 @@ export default function ProjectKanbanPage() {
                                 )}
 
                                 {task.due_date && (
-                                  <span className="flex items-center gap-1 text-gray-500">
-                                    <FiCalendar size={11} />
-                                    <span>{task.due_date}</span>
+                                  <span className="flex items-center gap-1 text-gray-500 shrink-0 whitespace-nowrap">
+                                    <FiCalendar size={11} className="shrink-0" />
+                                    <span>{formatDueDate(task.due_date)}</span>
                                   </span>
                                 )}
                               </div>
@@ -1457,37 +1465,19 @@ export default function ProjectKanbanPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    Coluna de Destino
-                  </label>
-                  <select
-                    value={targetColumn}
-                    onChange={(e) => setTargetColumn(e.target.value as TaskStatus)}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-blue"
-                  >
-                    {COLUMNS.map((col) => (
-                      <option key={col.id} value={col.id}>
-                        {col.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <StyledChoicePicker
+                  label="Coluna de Destino"
+                  value={targetColumn}
+                  options={STATUS_OPTIONS}
+                  onChange={(value) => setTargetColumn(value as TaskStatus)}
+                />
 
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    Prioridade
-                  </label>
-                  <select
-                    value={newTaskPriority}
-                    onChange={(e) => setNewTaskPriority(e.target.value as TaskPriority)}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-blue"
-                  >
-                    <option value="low">Baixa</option>
-                    <option value="medium">Média</option>
-                    <option value="high">Alta</option>
-                  </select>
-                </div>
+                <StyledChoicePicker
+                  label="Prioridade"
+                  value={newTaskPriority}
+                  options={PRIORITY_OPTIONS}
+                  onChange={(value) => setNewTaskPriority(value as TaskPriority)}
+                />
               </div>
 
               <AssigneePicker
