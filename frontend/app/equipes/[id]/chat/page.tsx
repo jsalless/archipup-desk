@@ -1268,8 +1268,24 @@ export default function TeamChatPage() {
                 value={inputText}
                 onChange={(e) => handleComposerChange(e.target.value)}
                 onKeyDown={handleKeyDown}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.items;
+                  if (!items) return;
+                  const pastedFiles: File[] = [];
+                  for (let i = 0; i < items.length; i++) {
+                    const item = items[i];
+                    if (item.kind === "file") {
+                      const file = item.getAsFile();
+                      if (file) pastedFiles.push(file);
+                    }
+                  }
+                  if (pastedFiles.length > 0) {
+                    e.preventDefault();
+                    handleUploadFiles(pastedFiles);
+                  }
+                }}
                 rows={2}
-                placeholder={`Conversar em #${activeChannelObj.name}... Use @nome para mencionar (Enter para enviar)`}
+                placeholder={`Conversar em #${activeChannelObj.name}... Use @nome para mencionar ou Ctrl+V para colar imagem (Enter para enviar)`}
                 className="w-full bg-transparent text-sm text-white placeholder-zinc-500 focus:outline-none resize-none leading-relaxed"
               />
             </div>
