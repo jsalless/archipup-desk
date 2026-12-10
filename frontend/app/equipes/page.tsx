@@ -466,24 +466,6 @@ export default function Equipes() {
                               <span>Sem projeto</span>
                             </span>
                           )}
-
-                          {team.is_private ? (
-                            <span
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-brand-rock/15 text-brand-blue border border-brand-rock/30"
-                              title="Apenas o Tech Lead pode adicionar novos membros"
-                            >
-                              <FiLock size={12} className="text-brand-blue" />
-                              <span>Privada</span>
-                            </span>
-                          ) : (
-                            <span
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-brand-rock/15 text-brand-blue border border-brand-rock/30"
-                              title="Qualquer usuário pode ingressar a qualquer momento"
-                            >
-                              <FiGlobe size={12} className="text-brand-blue" />
-                              <span>Pública</span>
-                            </span>
-                          )}
                         </div>
 
                         {/* Descrição */}
@@ -494,37 +476,24 @@ export default function Equipes() {
 
                       {/* Footer do Card */}
                       <div className="pt-4 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
-                        {/* Tech Lead */}
-                        <div className="flex items-center gap-1.5" title={`Tech Lead: ${ownerName}`}>
-                          <FaCrown className="text-brand-blue" size={13} />
-                          <span className="font-semibold text-gray-700 truncate max-w-[120px]">
-                            {isOwner ? "Você (Tech Lead)" : ownerName}
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-gray-700 truncate max-w-[140px]">
+                            {isOwner ? "Você" : ownerName}
                           </span>
                         </div>
 
                         {/* Ação ou Membros */}
                         <div className="flex items-center gap-2">
                           {!isMember && (
-                            <>
-                              {!team.is_private ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleJoinTeam(team.id, team.name)}
-                                  className="bg-brand-blue hover:bg-brand-blue-deep active:scale-95 text-white px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1 shadow-sm cursor-pointer"
-                                  title="Ingressar nesta equipe pública"
-                                >
-                                  <FiUserPlus size={13} />
-                                  <span>Entrar</span>
-                                </button>
-                              ) : (
-                                <span
-                                  className="text-[11px] font-medium text-gray-400 flex items-center gap-1"
-                                  title="Equipe privada: Entrada permitida apenas pelo dono"
-                                >
-                                  <FiLock size={11} /> Privada
-                                </span>
-                              )}
-                            </>
+                            <button
+                              type="button"
+                              onClick={() => handleJoinTeam(team.id, team.name)}
+                              className="bg-brand-blue hover:bg-brand-blue-deep active:scale-95 text-white px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1 shadow-sm cursor-pointer"
+                              title="Ingressar nesta equipe"
+                            >
+                              <FiUserPlus size={13} />
+                              <span>Entrar</span>
+                            </button>
                           )}
 
                           {/* Contador de Membros */}

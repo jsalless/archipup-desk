@@ -139,10 +139,79 @@ async def resolve_user_avatar(user_id: str, user_metadata: dict) -> tuple[str, s
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 async def register(data: RegisterRequest):
+    """Cadastro público desativado: usuários devem ser adicionados por um administrador."""
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Cadastro público desativado. Solicite acesso a um administrador.",
+    )
+
+
+@router.post("/sso-verify", response_model=AuthResponse)
+async def sso_verify(token: str = Depends(get_current_token)):
     """
-    Registra um novo usuário no Supabase Auth e salva no banco de dados PostgreSQL via Prisma.
+    Valida o token OAuth (Google SSO) do Supabase e verifica se o e-mail
+    já está cadastrado na plataforma antes de liberar o acesso.
     """
-    # Validação de confirmação de senha se fornecida
+    try:
+        res = await _execute_auth_call(lambda client: client.auth.get_user(token))
+        user = res.user
+        if not user or not user.email:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token SSO inválido ou sem e-mail associado.",
+            )
+
+        email = user.email.strip().lower()
+        db_user = None
+        if db is not None:
+            db_user = await db.user.find_unique(where={"email": email})
+            if not db_user:
+                # Remove usuário recém-criado pelo OAuth se não estiver pré-cadastrado
+                try:
+                    await _execute_admin_call(
+                        lambda admin: admin.auth.admin.delete_user(user.id)
+                    )
+                except Exception as cleanup_err:
+                    logger.warning(f"Não foi possível remover usuário SSO não autorizado ({email}): {cleanup_err}")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Este Gmail não está cadastrado na plataforma. Solicite acesso a um administrador.",
+                )
+
+        meta = sanitize_user_metadata(user.user_metadata)
+        first_name = (db_user.firstName if db_user else None) or meta.get("first_name") or ""
+        last_name = (db_user.lastName if db_user else None) or meta.get("last_name") or ""
+        full_name = (
+            f"{first_name} {last_name}".strip()
+            or meta.get("full_name")
+            or meta.get("name")
+            or email
+        )
+        role = (db_user.role if db_user else None) or (user.app_metadata or {}).get("role", "cliente")
+
+        return AuthResponse(
+            access_token=token,
+            user=UserResponse(
+                id=db_user.id if db_user else user.id,
+                email=email,
+                first_name=first_name,
+                last_name=last_name,
+                full_name=full_name,
+                role=role,
+                avatar_url="/Avatar1.svg",
+                created_at=str(user.created_at) if hasattr(user, "created_at") else None,
+                user_metadata=meta,
+                app_metadata=user.app_metadata,
+            ),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Erro na verificação SSO: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Falha ao validar sessão SSO.",
+        )
     if data.confirm_password is not None and data.password != data.confirm_password:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

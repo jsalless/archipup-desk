@@ -28,12 +28,13 @@ interface TeamActivity {
     kind: "message" | "task";
     occurred_at: string;
     actor_name: string | null;
+    actor_avatar_url?: string | null;
     team_name: string | null;
     content: string | null;
     project_name: string | null;
     task_title: string | null;
     status: string | null;
-    action: "created" | "updated" | null;
+    action: "created" | "updated" | "deleted" | "status_changed" | null;
     href: string;
 }
 
@@ -94,6 +95,7 @@ export default function Home() {
     const [tasks, setTasks] = useState<TaskItem[]>([]);
     const [loadingTasks, setLoadingTasks] = useState(false);
     const [selectedDay, setSelectedDay] = useState<number | null>(null);
+    const [selectedDeliveryTask, setSelectedDeliveryTask] = useState<TaskItem | null>(null);
 
     const fetchUnreadCount = async (uid: string) => {
         try {
@@ -549,7 +551,7 @@ export default function Home() {
                                 let weekdayAbbr = "TASK";
                                 if (task.due_date) {
                                     try {
-                                        const dParts = task.due_date.split("-");
+                                        const dParts = task.due_date.slice(0, 10).split("-");
                                         dayNum = dParts[2] || "--";
                                         const dateObj = new Date(
                                             parseInt(dParts[0], 10),
@@ -562,10 +564,11 @@ export default function Home() {
                                 const statusInfo = getStatusLabel(task.status);
 
                                 return (
-                                    <Link
+                                    <button
+                                        type="button"
                                         key={task.id}
-                                        href={task.project_id ? `/projetos/${task.project_id}` : "/projetos"}
-                                        className="bg-white rounded-2xl p-3.5 flex items-center space-x-3.5 shadow-sm border border-transparent hover:border-brand-rock/50 hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer group shrink-0"
+                                        onClick={() => setSelectedDeliveryTask(task)}
+                                        className="w-full text-left bg-white rounded-2xl p-3.5 flex items-center space-x-3.5 shadow-sm border border-transparent hover:border-brand-rock/50 hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer group shrink-0"
                                     >
                                         {/* Badge do Dia */}
                                         <div className="bg-[#16587B] group-hover:bg-brand-rock transition-colors duration-300 w-[64px] h-[64px] rounded-2xl flex flex-col justify-center items-center shrink-0 shadow-sm">
@@ -594,7 +597,7 @@ export default function Home() {
                                                 {statusInfo.label}
                                             </span>
                                         </div>
-                                    </Link>
+                                    </button>
                                 );
                             })}
                         </div>
@@ -727,11 +730,17 @@ export default function Home() {
                                 href={activity.href}
                                 className="flex min-w-0 items-start gap-3 rounded-xl border border-zinc-200/60 bg-zinc-50 p-3.5 transition hover:border-brand-rock hover:bg-white"
                             >
-                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-blue/10 text-xs font-bold text-brand-blue">
-                                    {activity.kind === "message"
-                                        ? (activity.actor_name?.charAt(0) || "M").toUpperCase()
-                                        : "T"}
-                                </span>
+                                {activity.actor_avatar_url ? (
+                                    <img
+                                        src={activity.actor_avatar_url}
+                                        alt=""
+                                        className="h-8 w-8 shrink-0 rounded-full object-cover"
+                                    />
+                                ) : (
+                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-blue/10 text-xs font-bold text-brand-blue">
+                                        {(activity.actor_name?.charAt(0) || (activity.kind === "message" ? "M" : "T")).toUpperCase()}
+                                    </span>
+                                )}
                                 <span className="min-w-0">
                                     {activity.kind === "message" ? (
                                         <>
@@ -751,22 +760,35 @@ export default function Home() {
                                     ) : (
                                         <>
                                             <span className="block text-xs leading-snug text-zinc-800">
-                                                Tarefa{" "}
+                                                {activity.actor_name ? (
+                                                    <>
+                                                        <strong className="text-zinc-900">
+                                                            {activity.actor_name}
+                                                        </strong>{" "}
+                                                        {activity.action === "created"
+                                                            ? "criou"
+                                                            : activity.action === "deleted"
+                                                              ? "excluiu"
+                                                              : activity.action === "status_changed"
+                                                                ? "moveu"
+                                                                : "atualizou"}{" "}
+                                                        a tarefa{" "}
+                                                    </>
+                                                ) : (
+                                                    <>Tarefa </>
+                                                )}
                                                 <strong className="text-zinc-900">
                                                     {activity.task_title}
                                                 </strong>{" "}
-                                                {activity.action === "created"
-                                                    ? "criada em"
-                                                    : "atualizada em"}{" "}
+                                                {activity.actor_name
+                                                    ? "em"
+                                                    : activity.action === "created"
+                                                      ? "criada em"
+                                                      : "atualizada em"}{" "}
                                                 <strong className="text-brand-blue">
                                                     {activity.project_name || "um projeto"}
                                                 </strong>
                                             </span>
-                                            {activity.status && (
-                                                <span className="mt-1 block text-xs text-zinc-600">
-                                                    Status: {getStatusLabel(activity.status).label}
-                                                </span>
-                                            )}
                                         </>
                                     )}
                                     <span className="mt-1 block text-[10px] text-zinc-400">
@@ -785,6 +807,82 @@ export default function Home() {
                 userId={userId}
                 onUnreadCountChange={setUnreadCount}
             />
+            {/* Modal de Detalhes da Entrega */}
+            {selectedDeliveryTask && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+                    onClick={() => setSelectedDeliveryTask(null)}
+                >
+                    <div
+                        className="bg-white rounded-3xl shadow-2xl border border-gray-100 w-full max-w-lg p-6 md:p-7 space-y-5"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-4">
+                            <div className="space-y-1.5 min-w-0">
+                                {selectedDeliveryTask.project_name && (
+                                    <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-brand-blue bg-brand-blue/10 px-2.5 py-0.5 rounded-full">
+                                        {selectedDeliveryTask.project_name}
+                                    </span>
+                                )}
+                                <h3 className="text-xl font-extrabold text-gray-900 leading-snug">
+                                    {selectedDeliveryTask.title}
+                                </h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setSelectedDeliveryTask(null)}
+                                className="px-3 py-1.5 rounded-full text-xs font-bold text-gray-500 hover:text-gray-800 hover:bg-gray-100 transition-colors cursor-pointer shrink-0"
+                            >
+                                Fechar
+                            </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="px-2.5 py-1 rounded-full font-bold bg-slate-100 text-slate-700">
+                                Status: {getStatusLabel(selectedDeliveryTask.status).label}
+                            </span>
+                            <span className="px-2.5 py-1 rounded-full font-bold bg-amber-100 text-amber-800 uppercase text-[11px]">
+                                Prioridade: {selectedDeliveryTask.priority === "high" ? "Alta" : selectedDeliveryTask.priority === "low" ? "Baixa" : "Média"}
+                            </span>
+                            {selectedDeliveryTask.due_date && (
+                                <span className="px-2.5 py-1 rounded-full font-semibold bg-blue-50 text-brand-blue flex items-center gap-1.5">
+                                    <FiCalendar size={12} />
+                                    <span>
+                                        {selectedDeliveryTask.due_date
+                                            .slice(0, 10)
+                                            .split("-")
+                                            .reverse()
+                                            .join("/")}
+                                    </span>
+                                </span>
+                            )}
+                        </div>
+
+                        <div className="bg-gray-50 rounded-2xl p-4 border border-gray-100">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">
+                                Descrição
+                            </p>
+                            <p className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">
+                                {selectedDeliveryTask.description || "Sem descrição."}
+                            </p>
+                        </div>
+
+                        <div className="pt-2 flex items-center justify-end gap-3">
+                            <Link
+                                href={
+                                    selectedDeliveryTask.project_id
+                                        ? `/projetos/${selectedDeliveryTask.project_id}`
+                                        : "/projetos"
+                                }
+                                className="bg-brand-blue hover:bg-brand-blue-deep text-white px-5 py-2.5 rounded-full font-bold text-xs uppercase tracking-wider shadow-md flex items-center gap-2 transition-all"
+                            >
+                                <span>Abrir no Kanban</span>
+                                <FiArrowRight size={14} />
+                            </Link>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

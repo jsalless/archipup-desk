@@ -359,7 +359,7 @@ export function TeamModal({
         name: name.trim(),
         description: description.trim() || undefined,
         project_id: projectId.trim(),
-        is_private: isPrivate,
+        is_private: false,
         avatar_url: avatarUrl || undefined,
         member_ids: membersToSend,
       });
@@ -596,67 +596,6 @@ export function TeamModal({
             />
           </div>
 
-          {/* Campo Privacidade da Equipe */}
-          <div className="p-4 rounded-2xl bg-[#18181b] border border-zinc-800/80 space-y-2.5">
-            <label className="block text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-              <FiLock className="text-brand-rock" />
-              <span>Privacidade da Equipe <strong className="text-brand-rock">*</strong></span>
-            </label>
-            <p className="text-[11px] text-zinc-400">
-              Defina as permissões de ingresso nesta equipe.
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              {/* Opção Pública */}
-              <button
-                type="button"
-                onClick={() => setIsPrivate(false)}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between relative ${
-                  !isPrivate
-                    ? "bg-brand-rock/10 border-brand-rock text-white shadow-sm shadow-brand-rock/20"
-                    : "bg-[#1c1c20] border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-300"
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-white">
-                    <FiGlobe className={!isPrivate ? "text-brand-rock" : "text-zinc-500"} size={15} />
-                    <span>Pública</span>
-                  </span>
-                  {!isPrivate && (
-                    <span className="w-2 h-2 rounded-full bg-brand-rock shadow-[0_0_8px_#84B3CE]" />
-                  )}
-                </div>
-                <p className="text-[11px] leading-relaxed text-zinc-400">
-                  Qualquer usuário pode entrar na equipe a qualquer momento.
-                </p>
-              </button>
-
-              {/* Opção Privada */}
-              <button
-                type="button"
-                onClick={() => setIsPrivate(true)}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between relative ${
-                  isPrivate
-                    ? "bg-brand-rock/10 border-brand-rock text-white shadow-sm shadow-brand-rock/20"
-                    : "bg-[#1c1c20] border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-300"
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-white">
-                    <FiLock className={isPrivate ? "text-brand-rock" : "text-zinc-500"} size={15} />
-                    <span>Privada</span>
-                  </span>
-                  {isPrivate && (
-                    <span className="w-2 h-2 rounded-full bg-brand-rock shadow-[0_0_8px_#84B3CE]" />
-                  )}
-                </div>
-                <p className="text-[11px] leading-relaxed text-zinc-400">
-                  Apenas o Tech Lead pode adicionar novos integrantes.
-                </p>
-              </button>
-            </div>
-          </div>
-
           {/* Seção Integrantes da Equipe */}
           <div className="p-4 rounded-2xl bg-[#18181b] border border-zinc-800/80 space-y-3">
             <div className="flex items-center justify-between">
@@ -768,12 +707,7 @@ export function TeamModal({
                           <p className="text-xs font-semibold text-white truncate">
                             {getUserDisplayName(member)}
                           </p>
-                          {isOwner && (
-                            <span className="bg-brand-blue text-white text-[9px] font-black uppercase px-1.5 py-0.2 rounded flex items-center gap-1 shrink-0">
-                              <FaCrown size={9} />
-                              <span>Tech Lead</span>
-                            </span>
-                          )}
+                          {/* Tech Lead badge removed */}
                         </div>
                         <p className="text-[11px] text-zinc-400 truncate">
                           {member.email}

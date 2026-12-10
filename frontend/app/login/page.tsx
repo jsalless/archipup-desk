@@ -1,389 +1,177 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-    FiArrowLeftCircle,
-    FiArrowRightCircle,
-    FiLogIn,
-    FiUserPlus,
-    FiEye,
-    FiEyeOff,
-} from "react-icons/fi";
-import { FaGoogle, FaGithub } from "react-icons/fa6";
+import { createClient } from "@supabase/supabase-js";
+import { FaGoogle } from "react-icons/fa6";
+import { FiShield } from "react-icons/fi";
 import { toast } from "react-toastify";
-import styles from "./page.module.css";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+
+const supabase =
+  SUPABASE_URL && SUPABASE_ANON_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+    : null;
 
 export default function LoginPage() {
-    const router = useRouter();
-    const [isRegister, setIsRegister] = useState(false);
+  const router = useRouter();
+  const [loading, setLoading] = useState(false);
+  const [verifyingSession, setVerifyingSession] = useState(true);
+  const [errorMsg, setErrorMsg] = useState("");
 
-    // Login state
-    const [loginEmail, setLoginEmail] = useState("");
-    const [loginPassword, setLoginPassword] = useState("");
-    const [showLoginPassword, setShowLoginPassword] = useState(false);
-    const [rememberMe, setRememberMe] = useState(false);
+  useEffect(() => {
+    let active = true;
 
-    // Register state
-    const [registerFirstName, setRegisterFirstName] = useState("");
-    const [registerLastName, setRegisterLastName] = useState("");
-    const [registerEmail, setRegisterEmail] = useState("");
-    const [registerPassword, setRegisterPassword] = useState("");
-    const [showRegisterPassword, setShowRegisterPassword] = useState(false);
-    const [registerConfirmPassword, setRegisterConfirmPassword] = useState("");
-    const [showRegisterConfirmPassword, setShowRegisterConfirmPassword] = useState(false);
+    const verifyOAuthSession = async () => {
+      if (!supabase) {
+        if (active) setVerifyingSession(false);
+        return;
+      }
 
-    // Feedback state
-    const [loading, setLoading] = useState(false);
-    const [errorMsg, setErrorMsg] = useState("");
-    const [successMsg, setSuccessMsg] = useState("");
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
 
-    const clearMessages = () => {
-        setErrorMsg("");
-        setSuccessMsg("");
-    };
-
-    const handleLogin = async (e: React.FormEvent) => {
-        e.preventDefault();
-        clearMessages();
-        setLoading(true);
-
-        try {
-            const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    email: loginEmail,
-                    password: loginPassword,
-                }),
-            });
-
-            const data = await res.json();
-
-            if (!res.ok) {
-                throw new Error(data.detail || "Erro ao realizar login.");
-            }
-
-            if (data.access_token) {
-                localStorage.removeItem("partner_token");
-                localStorage.removeItem("partner_user");
-                sessionStorage.removeItem("partner_token");
-                sessionStorage.removeItem("partner_user");
-                if (rememberMe) {
-                    localStorage.setItem("partner_token", data.access_token);
-                    localStorage.setItem("partner_user", JSON.stringify(data.user));
-                } else {
-                    sessionStorage.setItem("partner_token", data.access_token);
-                    sessionStorage.setItem("partner_user", JSON.stringify(data.user));
-                }
-            }
-
-            const welcomeMsg = "Login realizado com sucesso! Redirecionando...";
-            setSuccessMsg(welcomeMsg);
-            toast.success(welcomeMsg);
-            setTimeout(() => {
-                router.push("/home");
-            }, 800);
-        } catch (err: any) {
-            const msg = err.message || "Falha na comunicação com o servidor.";
-            setErrorMsg(msg);
-            toast.error(msg);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleRegister = async (e: React.FormEvent) => {
-        e.preventDefault();
-        clearMessages();
-
-        if (registerPassword !== registerConfirmPassword) {
-            const msg = "As senhas não coincidem. Por favor, verifique.";
-            setErrorMsg(msg);
-            toast.error(msg);
-            return;
+        if (!session?.access_token) {
+          if (active) setVerifyingSession(false);
+          return;
         }
 
-        setLoading(true);
+        const res = await fetch(`${API_BASE_URL}/api/auth/sso-verify`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+          },
+        });
 
-        try {
-            const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    first_name: registerFirstName,
-                    last_name: registerLastName,
-                    email: registerEmail,
-                    password: registerPassword,
-                    confirm_password: registerConfirmPassword,
-                }),
-            });
+        const data = await res.json();
 
-            const data = await res.json();
-
-            if (!res.ok) {
-                throw new Error(data.detail || "Erro ao criar conta.");
-            }
-
-            const createdMsg = "Conta criada com sucesso! Você já pode fazer login.";
-            setSuccessMsg(createdMsg);
-            toast.success(createdMsg);
-            // Se veio token direto, podemos armazenar
-            if (data.access_token) {
-                localStorage.setItem("partner_token", data.access_token);
-                localStorage.setItem("partner_user", JSON.stringify(data.user));
-                setTimeout(() => {
-                    router.push("/home");
-                }, 1000);
-            } else {
-                // Alterna para o painel de login após 1.5s
-                setTimeout(() => {
-                    setIsRegister(false);
-                    clearMessages();
-                }, 1500);
-            }
-        } catch (err: any) {
-            const msg = err.message || "Erro ao criar conta.";
+        if (!res.ok) {
+          await supabase.auth.signOut();
+          const msg =
+            data.detail ||
+            "Este Gmail não está cadastrado na plataforma. Solicite acesso a um administrador.";
+          if (active) {
             setErrorMsg(msg);
             toast.error(msg);
-        } finally {
-            setLoading(false);
+            setVerifyingSession(false);
+          }
+          return;
         }
+
+        localStorage.removeItem("partner_token");
+        localStorage.removeItem("partner_user");
+        sessionStorage.removeItem("partner_token");
+        sessionStorage.removeItem("partner_user");
+
+        localStorage.setItem("partner_token", data.access_token);
+        localStorage.setItem("partner_user", JSON.stringify(data.user));
+
+        toast.success("Login realizado com sucesso!");
+        router.push("/home");
+      } catch {
+        if (active) {
+          setErrorMsg("Falha ao validar sessão Google SSO.");
+          setVerifyingSession(false);
+        }
+      }
     };
 
-    return (
-        <main className={styles.page}>
-            <section className={styles.imageSection} aria-label="Apresentacao da plataforma">
-                <Image
-                    src="/Login.svg"
-                    alt="Partner Login"
-                    width={1207}
-                    height={806}
-                    className={styles.image}
-                    priority
-                />
-            </section>
+    verifyOAuthSession();
 
-            <section className={styles.formSide} aria-label="Autenticacao">
-                <div
-                    className={`${styles.card} ${isRegister ? styles.active : styles.close}`}
-                    id="container"
-                >
-                    <div className={styles.loginPanel}>
-                        <div className={styles.content}>
-                            <h3>Login</h3>
-                            <div className={styles.socialIcons} aria-hidden="true">
-                                <button type="button" className={styles.iconButton}>
-                                    <FaGoogle />
-                                </button>
-                                <button type="button" className={styles.iconButton}>
-                                    <FaGithub />
-                                </button>
-                            </div>
-                            <span className={styles.loginWith}>ou entre com seu e-mail</span>
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
-                            {!isRegister && errorMsg && (
-                                <div className={styles.alertError} role="alert">
-                                    {errorMsg}
-                                </div>
-                            )}
-                            {!isRegister && successMsg && (
-                                <div className={styles.alertSuccess} role="status">
-                                    {successMsg}
-                                </div>
-                            )}
+  const handleGoogleSSO = async () => {
+    setErrorMsg("");
 
-                            <form className={styles.form} onSubmit={handleLogin}>
-                                <input
-                                    type="email"
-                                    placeholder="E-mail"
-                                    autoComplete="email"
-                                    required
-                                    value={loginEmail}
-                                    onChange={(e) => setLoginEmail(e.target.value)}
-                                />
-                                <div className={styles.passwordContainer}>
-                                    <input
-                                        type={showLoginPassword ? "text" : "password"}
-                                        placeholder="Senha"
-                                        autoComplete="current-password"
-                                        required
-                                        value={loginPassword}
-                                        onChange={(e) => setLoginPassword(e.target.value)}
-                                    />
-                                    <button
-                                        type="button"
-                                        className={styles.passwordToggle}
-                                        onClick={() => setShowLoginPassword(!showLoginPassword)}
-                                        aria-label={showLoginPassword ? "Ocultar senha" : "Mostrar senha"}
-                                    >
-                                        {showLoginPassword ? <FiEyeOff /> : <FiEye />}
-                                    </button>
-                                </div>
-                                <div className={styles.row}>
-                                    <label className={styles.rememberLabel}>
-                                        <input
-                                            type="checkbox"
-                                            checked={rememberMe}
-                                            onChange={(e) => setRememberMe(e.target.checked)}
-                                        />
-                                        Lembrar de mim
-                                    </label>
-                                    <button type="button" className={styles.linkButton}>
-                                        Esqueci a senha
-                                    </button>
-                                </div>
-                                <button
-                                    type="submit"
-                                    className={styles.primaryButton}
-                                    disabled={loading}
-                                >
-                                    {loading ? "Entrando..." : "Entrar"}
-                                </button>
-                            </form>
-                        </div>
-                    </div>
+    if (!supabase) {
+      const msg =
+        "Supabase não configurado no frontend (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY).";
+      setErrorMsg(msg);
+      toast.error(msg);
+      return;
+    }
 
-                    <div className={styles.registerPanel}>
-                        <div className={styles.content}>
-                            <h3>Cadastro</h3>
-                            <div className={styles.socialIcons} aria-hidden="true">
-                                <button type="button" className={styles.iconButton}>
-                                    <FaGoogle />
-                                </button>
-                                <button type="button" className={styles.iconButton}>
-                                    <FaGithub />
-                                </button>
-                            </div>
-                            <span className={styles.loginWith}>ou use seu e-mail para cadastro</span>
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/login`,
+          queryParams: {
+            prompt: "select_account",
+          },
+        },
+      });
 
-                            {isRegister && errorMsg && (
-                                <div className={styles.alertError} role="alert">
-                                    {errorMsg}
-                                </div>
-                            )}
-                            {isRegister && successMsg && (
-                                <div className={styles.alertSuccess} role="status">
-                                    {successMsg}
-                                </div>
-                            )}
+      if (error) {
+        throw error;
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Erro ao iniciar login com Google.";
+      setErrorMsg(msg);
+      toast.error(msg);
+      setLoading(false);
+    }
+  };
 
-                            <form className={styles.form} onSubmit={handleRegister}>
-                                <div className={styles.inputRow}>
-                                    <input
-                                        type="text"
-                                        placeholder="Nome"
-                                        autoComplete="given-name"
-                                        required
-                                        value={registerFirstName}
-                                        onChange={(e) => setRegisterFirstName(e.target.value)}
-                                    />
-                                    <input
-                                        type="text"
-                                        placeholder="Sobrenome"
-                                        autoComplete="family-name"
-                                        required
-                                        value={registerLastName}
-                                        onChange={(e) => setRegisterLastName(e.target.value)}
-                                    />
-                                </div>
-                                <input
-                                    type="email"
-                                    placeholder="E-mail"
-                                    autoComplete="email"
-                                    required
-                                    value={registerEmail}
-                                    onChange={(e) => setRegisterEmail(e.target.value)}
-                                />
-                                <div className={styles.passwordContainer}>
-                                    <input
-                                        type={showRegisterPassword ? "text" : "password"}
-                                        placeholder="Senha (mínimo 6 caracteres)"
-                                        autoComplete="new-password"
-                                        required
-                                        minLength={6}
-                                        value={registerPassword}
-                                        onChange={(e) => setRegisterPassword(e.target.value)}
-                                    />
-                                    <button
-                                        type="button"
-                                        className={styles.passwordToggle}
-                                        onClick={() => setShowRegisterPassword(!showRegisterPassword)}
-                                        aria-label={showRegisterPassword ? "Ocultar senha" : "Mostrar senha"}
-                                    >
-                                        {showRegisterPassword ? <FiEyeOff /> : <FiEye />}
-                                    </button>
-                                </div>
-                                <div className={styles.passwordContainer}>
-                                    <input
-                                        type={showRegisterConfirmPassword ? "text" : "password"}
-                                        placeholder="Confirmar senha"
-                                        autoComplete="new-password"
-                                        required
-                                        minLength={6}
-                                        value={registerConfirmPassword}
-                                        onChange={(e) => setRegisterConfirmPassword(e.target.value)}
-                                    />
-                                    <button
-                                        type="button"
-                                        className={styles.passwordToggle}
-                                        onClick={() => setShowRegisterConfirmPassword(!showRegisterConfirmPassword)}
-                                        aria-label={showRegisterConfirmPassword ? "Ocultar senha" : "Mostrar senha"}
-                                    >
-                                        {showRegisterConfirmPassword ? <FiEyeOff /> : <FiEye />}
-                                    </button>
-                                </div>
-                                <button
-                                    type="submit"
-                                    className={styles.primaryButton}
-                                    disabled={loading}
-                                >
-                                    {loading ? "Cadastrando..." : "Cadastrar"}
-                                </button>
-                            </form>
-                        </div>
-                    </div>
+  return (
+    <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-gray-100 p-8 md:p-10 flex flex-col items-center text-center">
+        <div className="mb-6 flex items-center justify-center">
+          <Image
+            src="/Logo.svg"
+            alt="Archipup Desk"
+            width={320}
+            height={144}
+            className="h-36 w-auto object-contain"
+            priority
+          />
+        </div>
 
-                    <div className={`${styles.flipPage} ${styles.front}`}>
-                        <div className={styles.content}>
-                            <span className={styles.flipIcon} aria-hidden="true">
-                                <FiUserPlus />
-                            </span>
-                            <h2>Salve, dev!</h2>
-                            <p>Crie sua conta e comece a gerir seus projetos.</p>
-                            <button
-                                type="button"
-                                id="register"
-                                className={styles.ghostButton}
-                                onClick={() => setIsRegister(true)}
-                            >
-                                Registrar <FiArrowRightCircle />
-                            </button>
-                        </div>
-                    </div>
+        <h1 className="text-2xl font-extrabold text-gray-900 tracking-tight mb-2">
+          Bem-vindo ao Archipup Desk
+        </h1>
+        <p className="text-sm text-gray-500 mb-8 leading-relaxed">
+          Entre utilizando seu email de colaborador.
+        </p>
 
-                    <div className={`${styles.flipPage} ${styles.back}`}>
-                        <div className={styles.content}>
-                            <span className={styles.flipIcon} aria-hidden="true">
-                                <FiLogIn />
-                            </span>
-                            <h2>Bem-vindo de volta!</h2>
-                            <p>Entre com seus dados para acompanhar seus projetos.</p>
-                            <button
-                                type="button"
-                                id="login"
-                                className={styles.ghostButton}
-                                onClick={() => setIsRegister(false)}
-                            >
-                                <FiArrowLeftCircle /> Log In
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </section>
-        </main>
-    );
+        {errorMsg && (
+          <div className="w-full mb-5 rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700 text-left">
+            {errorMsg}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={handleGoogleSSO}
+          disabled={loading || verifyingSession}
+          className="w-full py-3.5 px-5 rounded-xl bg-brand-blue hover:bg-brand-blue-deep active:scale-[0.99] text-white font-bold text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+        >
+          {loading || verifyingSession ? (
+            <>
+              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              <span>
+                {verifyingSession ? "Verificando sessão..." : "Conectando ao Google..."}
+              </span>
+            </>
+          ) : (
+            <>
+              <FaGoogle size={18} />
+              <span>Entrar com Google (SSO)</span>
+            </>
+          )}
+        </button>
+      </div>
+    </div>
+  );
 }

@@ -665,7 +665,7 @@ export default function ProjectKanbanPage() {
   const handleDrop = (e: React.DragEvent, targetCol: TaskStatus) => {
     e.preventDefault();
     const taskId = e.dataTransfer.getData("text/plain") || draggedTaskId;
-    
+
     // Limpa estado de drag imediatamente para resposta instantânea
     setDraggedTaskId(null);
     setDragOverColumn(null);
@@ -686,7 +686,7 @@ export default function ProjectKanbanPage() {
     setEditPriority(task.priority);
     setEditStatus(task.status);
     setEditAssigneeId(task.assignee_id || "");
-    setEditDueDate(task.due_date || "");
+    setEditDueDate(task.due_date ? task.due_date.slice(0, 10) : "");
     setIsDetailModalOpen(true);
   };
 
@@ -812,7 +812,7 @@ export default function ProjectKanbanPage() {
           {/* Project Title & Meta */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start gap-4">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-tr from-brand-blue to-[#ff6b6b] text-white shadow-lg">
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-tr from-brand-blue to-brand-rock text-white shadow-lg">
                 {project?.image_url ? (
                   <Image
                     src={project.image_url}
@@ -884,11 +884,10 @@ export default function ProjectKanbanPage() {
                 <button
                   key={p}
                   onClick={() => setPriorityFilter(p)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    active
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${active
                       ? "bg-[#16587B] text-white"
                       : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                  }`}
+                    }`}
                 >
                   {labels[p]}
                 </button>
@@ -917,11 +916,10 @@ export default function ProjectKanbanPage() {
                   onDragOver={(e) => handleDragOver(e, column.id)}
                   onDragLeave={handleDragLeave}
                   onDrop={(e) => handleDrop(e, column.id)}
-                  className={`bg-white rounded-2xl border transition-all duration-200 flex flex-col overflow-hidden min-h-[520px] ${
-                    isOverThisColumn
+                  className={`bg-white rounded-2xl border transition-all duration-200 flex flex-col overflow-hidden min-h-[520px] ${isOverThisColumn
                       ? "border-2 border-brand-blue shadow-lg ring-4 ring-brand-blue/10 scale-[1.01]"
                       : "border-gray-200/80 shadow-sm hover:-translate-y-0.5 hover:shadow-lg"
-                  }`}
+                    }`}
                 >
                   {/* Column Top Accent */}
                   <div className={`h-1.5 w-full border-t-4 ${column.borderTop}`} />
@@ -954,9 +952,8 @@ export default function ProjectKanbanPage() {
 
                   {/* Column Body / Task Cards */}
                   <div
-                    className={`p-3 flex-1 flex flex-col gap-3 transition-colors duration-200 ${
-                      isOverThisColumn ? "bg-brand-blue/15" : column.color
-                    }`}
+                    className={`p-3 flex-1 flex flex-col gap-3 transition-colors duration-200 ${isOverThisColumn ? "bg-brand-blue/15" : column.color
+                      }`}
                   >
                     {columnTasks.length === 0 ? (
                       <div className="py-10 px-4 text-center flex flex-col items-center justify-center text-gray-400 border border-dashed border-gray-200 rounded-2xl bg-white/80 my-auto">
@@ -993,11 +990,10 @@ export default function ProjectKanbanPage() {
                               onDragStart={(e) => handleDragStart(e, task.id)}
                               onDragEnd={handleDragEnd}
                               onClick={() => handleOpenTaskDetail(task)}
-                              className={`bg-white rounded-xl border p-4 transition-all duration-150 flex flex-col gap-2.5 group relative cursor-grab active:cursor-grabbing select-none ${
-                                isBeingDragged
+                              className={`bg-white rounded-xl border p-4 transition-all duration-150 flex flex-col gap-2.5 group relative cursor-grab active:cursor-grabbing select-none ${isBeingDragged
                                   ? "opacity-30 scale-[0.98] border-gray-300 shadow-inner"
                                   : "border-gray-200/80 shadow-sm hover:shadow-md hover:border-gray-300"
-                              }`}
+                                }`}
                             >
                               {/* Card Header: Priority, Hint & Delete */}
                               <div className="flex items-center justify-between">
@@ -1071,11 +1067,10 @@ export default function ProjectKanbanPage() {
                                   onClick={() => handleMoveTask(task.id, "prev")}
                                   disabled={!canMoveLeft}
                                   title="Mover para coluna anterior"
-                                  className={`flex items-center gap-1 px-2 py-1 rounded-md transition-colors ${
-                                    canMoveLeft
+                                  className={`flex items-center gap-1 px-2 py-1 rounded-md transition-colors ${canMoveLeft
                                       ? "text-gray-600 hover:bg-gray-100 cursor-pointer"
                                       : "text-gray-200 cursor-not-allowed"
-                                  }`}
+                                    }`}
                                 >
                                   <FiChevronLeft size={14} />
                                   <span className="text-[10px] font-semibold">Anterior</span>
@@ -1085,11 +1080,10 @@ export default function ProjectKanbanPage() {
                                   onClick={() => handleMoveTask(task.id, "next")}
                                   disabled={!canMoveRight}
                                   title="Mover para próxima coluna"
-                                  className={`flex items-center gap-1 px-2 py-1 rounded-md transition-colors ${
-                                    canMoveRight
+                                  className={`flex items-center gap-1 px-2 py-1 rounded-md transition-colors ${canMoveRight
                                       ? "text-gray-600 hover:bg-gray-100 cursor-pointer font-bold text-brand-blue"
                                       : "text-gray-200 cursor-not-allowed"
-                                  }`}
+                                    }`}
                                 >
                                   <span className="text-[10px] font-semibold">Avançar</span>
                                   <FiChevronRight size={14} />
@@ -1138,9 +1132,8 @@ export default function ProjectKanbanPage() {
             <div className="px-7 pt-6 pb-4 flex items-center justify-between border-b border-gray-100">
               <div className="flex items-center gap-3">
                 <span
-                  className={`text-xs font-black px-2.5 py-1 rounded-full uppercase tracking-wider ${
-                    COLUMNS.find((c) => c.id === selectedTask.status)?.bgBadge
-                  } ${COLUMNS.find((c) => c.id === selectedTask.status)?.textBadge}`}
+                  className={`text-xs font-black px-2.5 py-1 rounded-full uppercase tracking-wider ${COLUMNS.find((c) => c.id === selectedTask.status)?.bgBadge
+                    } ${COLUMNS.find((c) => c.id === selectedTask.status)?.textBadge}`}
                 >
                   {COLUMNS.find((c) => c.id === selectedTask.status)?.title}
                 </span>
@@ -1352,7 +1345,7 @@ export default function ProjectKanbanPage() {
                           Prazo de Entrega
                         </span>
                         <span className="text-xs font-bold text-gray-900 block">
-                          {selectedTask.due_date ? selectedTask.due_date : "Sem data limite"}
+                          {selectedTask.due_date ? formatDueDate(selectedTask.due_date) : "Sem data limite"}
                         </span>
                       </div>
                     </div>
@@ -1415,9 +1408,8 @@ export default function ProjectKanbanPage() {
                 <div className="flex items-center gap-2 mt-1">
                   <span className="text-xs text-gray-400 font-medium">Destino:</span>
                   <span
-                    className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
-                      COLUMNS.find((c) => c.id === targetColumn)?.bgBadge
-                    } ${COLUMNS.find((c) => c.id === targetColumn)?.textBadge}`}
+                    className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${COLUMNS.find((c) => c.id === targetColumn)?.bgBadge
+                      } ${COLUMNS.find((c) => c.id === targetColumn)?.textBadge}`}
                   >
                     {COLUMNS.find((c) => c.id === targetColumn)?.title}
                   </span>
@@ -1522,7 +1514,7 @@ export default function ProjectKanbanPage() {
                   ) : (
                     <>
                       <FiCheck size={16} />
-                      <span>Salvar Tarefa no Banco</span>
+                      <span>Salvar Tarefa</span>
                     </>
                   )}
                 </button>

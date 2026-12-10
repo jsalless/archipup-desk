@@ -568,6 +568,33 @@ async def create_project_task(
         },
         include={"assignee": True},
     )
+    try:
+        await db.taskactivity.create(
+            data={
+                "taskId": task.id,
+                "projectId": project_id,
+                "actorId": current_user.id,
+                "action": "created",
+                "taskTitle": task.title,
+                "status": task.status,
+            }
+        )
+    except Exception as log_err:
+        logger.warning(f"Falha ao registrar atividade de criação da tarefa {task.id}: {log_err}")
+    if data.assignee_id:
+        try:
+            actor_name = current_user.full_name or current_user.email
+            await db.notification.create(
+                data={
+                    "userId": data.assignee_id,
+                    "title": "Nova tarefa atribuída",
+                    "message": f"{actor_name} atribuiu você à tarefa \"{task.title}\".",
+                    "type": "task_assigned",
+                    "link": f"/projetos/{project_id}",
+                }
+            )
+        except Exception as notif_err:
+            logger.warning(f"Falha ao criar notificação de assign da tarefa {task.id}: {notif_err}")
     return _serialize_task(task)
 
 

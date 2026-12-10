@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import secrets
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List
@@ -36,9 +37,10 @@ async def create_user(data: UserCreateRequest):
     admin_client = get_supabase_admin_client()
 
     try:
+        password_to_set = data.password or secrets.token_urlsafe(24)
         user_attributes = {
             "email": data.email,
-            "password": data.password,
+            "password": password_to_set,
             "email_confirm": data.email_confirm,
             "user_metadata": {
                 "first_name": first_name,
@@ -111,16 +113,25 @@ async def list_users():
     admin_client = get_supabase_admin_client()
 
     try:
+        db_users_by_id = {}
+        if db is not None:
+            try:
+                for du in await db.user.find_many():
+                    db_users_by_id[du.id] = du
+            except Exception as db_err:
+                logger.warning(f"Erro ao buscar avatares no Prisma: {db_err}")
+
         users = admin_client.auth.admin.list_users()
         result = []
         for u in users:
             meta = u.user_metadata or {}
-            first_name = meta.get("first_name")
-            last_name = meta.get("last_name")
+            db_u = db_users_by_id.get(u.id)
+            first_name = (db_u.firstName if db_u else None) or meta.get("first_name")
+            last_name = (db_u.lastName if db_u else None) or meta.get("last_name")
             full_name = meta.get("full_name") or (f"{first_name} {last_name}".strip() if (first_name or last_name) else None)
-            role = (u.app_metadata or {}).get("role", "cliente")
-            default_avatar = meta.get("default_avatar") or "/Avatar1.svg"
-            avatar_url = meta.get("avatar_url") or meta.get("picture") or meta.get("avatar") or default_avatar
+            role = (db_u.role if db_u else None) or (u.app_metadata or {}).get("role", "cliente")
+            default_avatar = (getattr(db_u, "defaultAvatar", None) if db_u else None) or meta.get("default_avatar") or "/Avatar1.svg"
+            avatar_url = (getattr(db_u, "avatarUrl", None) if db_u else None) or default_avatar
             result.append(UserResponse(
                 id=u.id,
                 email=u.email or "",
@@ -184,9 +195,8 @@ async def get_user_by_id(user_id: str):
         "/Avatar1.svg"
     )
     avatar_url = (
-        meta.get("avatar_url") or
-        meta.get("picture") or
         (getattr(db_user, "avatarUrl", None) if db_user else None) or
+        meta.get("avatar_url") or
         default_avatar
     )
     final_id = db_user.id if db_user else (auth_user.id if auth_user else user_id)
@@ -205,6 +215,110 @@ async def get_user_by_id(user_id: str):
         user_metadata=meta,
         app_metadata=auth_user.app_metadata if auth_user else None
     )
+
+
+@router.get("/{user_id}/contributions")
+async def get_user_contributions(user_id: str, period: str = "year"):
+    """
+    Retorna a contagem de tarefas concluídas (status='done') atribuídas ao usuário,
+    agrupadas por ano (meses), mês (dias) ou semana (dias da semana).
+    """
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Banco de dados não conectado.",
+        )
+
+    from datetime import timezone, timedelta
+    import calendar
+
+    now = datetime.now(timezone.utc)
+    tasks = await db.task.find_many(
+        where={"assigneeId": user_id, "status": "done"},
+    )
+
+    if period == "week":
+        # Domingo a Sábado da semana atual
+        start_of_week = (now - timedelta(days=(now.weekday() + 1) % 7)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        end_of_week = start_of_week + timedelta(days=7)
+        labels = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
+        counts = [0] * 7
+        for t in tasks:
+            dt = t.updatedAt or t.createdAt
+            if dt and start_of_week <= dt < end_of_week:
+                idx = (dt.weekday() + 1) % 7
+                counts[idx] += 1
+        buckets = [{"label": labels[i], "count": counts[i]} for i in range(7)]
+    elif period == "month":
+        days_in_month = calendar.monthrange(now.year, now.month)[1]
+        counts = [0] * days_in_month
+        for t in tasks:
+            dt = t.updatedAt or t.createdAt
+            if dt and dt.year == now.year and dt.month == now.month:
+                counts[dt.day - 1] += 1
+        buckets = [{"label": str(i + 1), "count": counts[i]} for i in range(days_in_month)]
+    else:
+        period = "year"
+        labels = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
+        counts = [0] * 12
+        for t in tasks:
+            dt = t.updatedAt or t.createdAt
+            if dt and dt.year == now.year:
+                counts[dt.month - 1] += 1
+        buckets = [{"label": labels[i], "count": counts[i]} for i in range(12)]
+
+    return {
+        "period": period,
+        "total": sum(b["count"] for b in buckets),
+        "buckets": buckets,
+    }
+
+
+@router.get("/{user_id}/projects")
+async def get_user_projects(user_id: str):
+    """
+    Retorna os projetos dos quais o usuário participa (via equipes).
+    """
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Banco de dados não conectado.",
+        )
+
+    teams = await db.team.find_many(
+        where={
+            "OR": [
+                {"ownerId": user_id},
+                {"members": {"some": {"id": user_id}}},
+            ]
+        },
+        include={"project": True},
+    )
+
+    seen_ids = set()
+    projects = []
+    for team in teams:
+        proj = getattr(team, "project", None)
+        if not proj or proj.id in seen_ids:
+            continue
+        seen_ids.add(proj.id)
+        projects.append(
+            {
+                "id": proj.id,
+                "name": proj.name,
+                "description": getattr(proj, "description", None),
+                "image_url": getattr(proj, "imageUrl", None)
+                or getattr(proj, "image_url", None),
+                "created_at": str(proj.createdAt)
+                if getattr(proj, "createdAt", None)
+                else None,
+            }
+        )
+
+    projects.sort(key=lambda p: p.get("created_at") or "", reverse=True)
+    return {"projects": projects}
 
 @router.patch("/{user_id}", response_model=UserResponse)
 @router.put("/{user_id}", response_model=UserResponse)
@@ -383,58 +497,46 @@ async def get_current_user_activity(
             )
 
     if project_ids:
-        kanbans = await db.kanbans.find_many(
-            where={"project_id": {"in": project_ids}},
-            include={"projects": True},
-        )
-        kanban_projects = {
-            kanban.id: {
-                "project_id": kanban.project_id,
-                "project_name": getattr(
-                    getattr(kanban, "projects", None),
-                    "name",
-                    None,
-                ),
-            }
-            for kanban in kanbans
-        }
-        kanban_ids = list(kanban_projects)
-        if kanban_ids:
-            tasks = await db.task.find_many(
-                where={"kanban_id": {"in": kanban_ids}},
-                order={"updatedAt": "desc"},
-                take=20,
+        project_names = {
+            project.id: project.name
+            for project in await db.project.find_many(
+                where={"id": {"in": project_ids}}
             )
-            for task in tasks:
-                occurred_at = task.updatedAt or task.createdAt
-                action = (
-                    "updated"
-                    if task.updatedAt > task.createdAt
-                    else "created"
+        }
+        task_activities = await db.taskactivity.find_many(
+            where={"projectId": {"in": project_ids}},
+            include={"actor": True},
+            order={"createdAt": "desc"},
+            take=20,
+        )
+        for act in task_activities:
+            actor = getattr(act, "actor", None)
+            actor_name = None
+            actor_avatar_url = None
+            if actor is not None:
+                first = getattr(actor, "firstName", None) or ""
+                last = getattr(actor, "lastName", None) or ""
+                actor_name = f"{first} {last}".strip() or getattr(actor, "email", None)
+                actor_avatar_url = getattr(actor, "avatarUrl", None) or getattr(actor, "defaultAvatar", None)
+            events.append(
+                (
+                    act.createdAt,
+                    {
+                        "id": f"task-act-{act.id}",
+                        "kind": "task",
+                        "occurred_at": act.createdAt.isoformat(),
+                        "actor_name": actor_name,
+                        "actor_avatar_url": actor_avatar_url,
+                        "team_name": None,
+                        "content": None,
+                        "project_name": project_names.get(act.projectId),
+                        "task_title": act.taskTitle,
+                        "status": act.status,
+                        "action": act.action,
+                        "href": f"/projetos/{act.projectId}",
+                    },
                 )
-                kanban_project = kanban_projects.get(task.kanban_id, {})
-                events.append(
-                    (
-                        occurred_at,
-                        {
-                            "id": f"task-{task.id}",
-                            "kind": "task",
-                            "occurred_at": occurred_at.isoformat(),
-                            "actor_name": None,
-                            "team_name": None,
-                            "content": None,
-                            "project_name": kanban_project.get("project_name"),
-                            "task_title": task.title,
-                            "status": task.status,
-                            "action": action,
-                            "href": (
-                                f"/projetos/{kanban_project['project_id']}"
-                                if kanban_project.get("project_id")
-                                else "/projetos"
-                            ),
-                        },
-                    )
-                )
+            )
 
     events.sort(key=lambda event: event[0], reverse=True)
     return {"activities": [activity for _, activity in events[:8]]}

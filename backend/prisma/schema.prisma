@@ -26,6 +26,7 @@ model User {
   messages      TeamMessage[]
   ownedTeams    Team[]         @relation("TeamOwner")
   teams         Team[]         @relation("TeamMembers")
+  taskActivities TaskActivity[]
 
   @@map("users")
 }
@@ -145,4 +146,19 @@ model kanbans {
 
   @@index([project_id], map: "idx_kanbans_project_id")
   @@index([project_id])
+}
+
+model TaskActivity {
+  id        String   @id @default(cuid())
+  taskId    String
+  projectId String
+  actorId   String
+  action    String
+  taskTitle String
+  status    String?
+  createdAt DateTime @default(now())
+  actor     User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@map("task_activities")
 }

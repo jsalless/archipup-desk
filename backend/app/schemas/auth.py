@@ -17,7 +17,7 @@ class UserCreateRequest(BaseModel):
     last_name: Optional[str] = Field(None, min_length=1, description="Sobrenome do usuário")
     name: Optional[str] = Field(None, description="Nome completo do usuário")
     email: EmailStr = Field(..., description="E-mail do usuário")
-    password: str = Field(..., min_length=6, description="Senha do usuário")
+    password: Optional[str] = Field(None, min_length=6, description="Senha do usuário (opcional para SSO)")
     role: Optional[str] = Field("cliente", description="Papel do usuário (ex: admin, dev, cliente)")
     email_confirm: bool = Field(True, description="Confirmar email automaticamente")
 

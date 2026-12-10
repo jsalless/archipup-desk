@@ -587,39 +587,6 @@ export function EditProfileModal({
             </div>
 
             {/* Avatares Predefinidos */}
-            <div className="border-t border-zinc-800/60 pt-3 flex flex-col sm:flex-row items-center justify-between gap-2">
-              <span className="text-xs text-zinc-400">
-                Ou escolha um avatar padrão:
-              </span>
-              <div className="flex items-center gap-2">
-                {DEFAULT_AVATARS.map((avatarPath, index) => {
-                  const isCurrentDefault =
-                    defaultAvatar.toLowerCase() === avatarPath.toLowerCase();
-                  const isSelected =
-                    (!uploadedImage && selectedAvatar.toLowerCase() === avatarPath.toLowerCase()) ||
-                    isCurrentDefault;
-                  return (
-                    <button
-                      key={avatarPath}
-                      type="button"
-                      onClick={() => handleSelectPresetAvatar(avatarPath)}
-                      title={`Avatar ${index + 1}${isCurrentDefault ? " (Padrão ativo)" : ""}`}
-                      className={`w-9 h-9 rounded-full overflow-hidden border-2 transition-all cursor-pointer p-0.5 relative ${
-                        isSelected
-                          ? "border-brand-blue scale-110 shadow-md shadow-brand-blue/30 ring-2 ring-brand-blue/20"
-                          : "border-zinc-700/80 hover:border-zinc-500 opacity-60 hover:opacity-100"
-                      }`}
-                    >
-                      <img
-                        src={avatarPath}
-                        alt={`Avatar ${index + 1}`}
-                        className="w-full h-full object-cover rounded-full"
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
 
           <form id="edit-profile-form" onSubmit={handleSubmit} className="space-y-4">
@@ -671,43 +638,6 @@ export function EditProfileModal({
               />
             </div>
 
-            {/* Seção 4: Alterar Senha */}
-            <div className="p-4 rounded-2xl bg-[#18181b] border border-zinc-800/80 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-                  <FiLock className="text-zinc-400" />
-                  <span>Alterar Senha</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="text-xs text-zinc-400 hover:text-zinc-200 flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  {showPassword ? <FiEyeOff size={13} /> : <FiEye size={13} />}
-                  <span>{showPassword ? "Ocultar" : "Mostrar"}</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Nova senha (mínimo 6)"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#1c1c20] border border-zinc-800 text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/20 transition-all"
-                />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Confirmar nova senha"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#1c1c20] border border-zinc-800 text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/20 transition-all"
-                />
-              </div>
-              <span className="text-[11px] text-zinc-500 block">
-                Deixe em branco caso não deseje alterar sua senha.
-              </span>
-            </div>
           </form>
 
           {/* Seção 5: Exclusão de Conta */}

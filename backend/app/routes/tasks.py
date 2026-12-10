@@ -1,6 +1,8 @@
 import logging
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from app.database import db
+from app.routes.auth import get_current_user
+from app.schemas.auth import UserResponse
 from app.schemas.tasks import TaskStatusUpdate, TaskUpdate
 
 logger = logging.getLogger("uvicorn")
@@ -8,7 +10,11 @@ logger = logging.getLogger("uvicorn")
 router = APIRouter(prefix="/api/tasks", tags=["Tarefas"])
 
 @router.put("/{task_id}")
-async def update_task(task_id: str, data: TaskUpdate):
+async def update_task(
+    task_id: str,
+    data: TaskUpdate,
+    current_user: UserResponse = Depends(get_current_user),
+):
     """
     Atualiza todos os dados editáveis de uma tarefa.
     """
@@ -19,6 +25,9 @@ async def update_task(task_id: str, data: TaskUpdate):
         )
         
     try:
+        previous = await db.task.find_unique(where={"id": task_id})
+        previous_assignee_id = previous.assigneeId if previous else None
+
         updated = await db.task.update(
             where={"id": task_id},
             data={
@@ -29,10 +38,42 @@ async def update_task(task_id: str, data: TaskUpdate):
                 "due_date": data.due_date,
                 "assigneeId": data.assignee_id
             },
-            include={"assignee": True}
+            include={"assignee": True, "kanbans": True}
         )
         if not updated:
             raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
+
+        try:
+            project_id = getattr(getattr(updated, "kanbans", None), "project_id", None)
+            if project_id:
+                await db.taskactivity.create(
+                    data={
+                        "taskId": updated.id,
+                        "projectId": project_id,
+                        "actorId": current_user.id,
+                        "action": "updated",
+                        "taskTitle": updated.title,
+                        "status": updated.status,
+                    }
+                )
+        except Exception as log_err:
+            logger.warning(f"Falha ao registrar atividade de atualização da tarefa {task_id}: {log_err}")
+
+        if data.assignee_id and data.assignee_id != previous_assignee_id:
+            try:
+                project_id = getattr(getattr(updated, "kanbans", None), "project_id", None)
+                actor_name = current_user.full_name or current_user.email
+                await db.notification.create(
+                    data={
+                        "userId": data.assignee_id,
+                        "title": "Nova tarefa atribuída",
+                        "message": f"{actor_name} atribuiu você à tarefa \"{updated.title}\".",
+                        "type": "task_assigned",
+                        "link": f"/projetos/{project_id}" if project_id else "/projetos",
+                    }
+                )
+            except Exception as notif_err:
+                logger.warning(f"Falha ao criar notificação de assign da tarefa {task_id}: {notif_err}")
             
         return {
             "id": updated.id,
@@ -62,7 +103,11 @@ async def update_task(task_id: str, data: TaskUpdate):
         )
 
 @router.patch("/{task_id}/status")
-async def update_task_status(task_id: str, data: TaskStatusUpdate):
+async def update_task_status(
+    task_id: str,
+    data: TaskStatusUpdate,
+    current_user: UserResponse = Depends(get_current_user),
+):
     """
     Atualiza apenas o status de uma tarefa.
     """
@@ -73,12 +118,32 @@ async def update_task_status(task_id: str, data: TaskStatusUpdate):
         )
         
     try:
+        previous = await db.task.find_unique(where={"id": task_id})
+        previous_assignee_id = previous.assigneeId if previous else None
+
         updated = await db.task.update(
             where={"id": task_id},
-            data={"status": data.status}
+            data={"status": data.status},
+            include={"kanbans": True},
         )
         if not updated:
             raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
+
+        try:
+            project_id = getattr(getattr(updated, "kanbans", None), "project_id", None)
+            if project_id:
+                await db.taskactivity.create(
+                    data={
+                        "taskId": updated.id,
+                        "projectId": project_id,
+                        "actorId": current_user.id,
+                        "action": "status_changed",
+                        "taskTitle": updated.title,
+                        "status": updated.status,
+                    }
+                )
+        except Exception as log_err:
+            logger.warning(f"Falha ao registrar atividade de status da tarefa {task_id}: {log_err}")
             
         return {"message": "Status atualizado com sucesso."}
     except Exception as e:
@@ -89,7 +154,10 @@ async def update_task_status(task_id: str, data: TaskStatusUpdate):
         )
 
 @router.delete("/{task_id}")
-async def delete_task(task_id: str):
+async def delete_task(
+    task_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+):
     """
     Exclui uma tarefa.
     """
@@ -100,7 +168,27 @@ async def delete_task(task_id: str):
         )
         
     try:
+        existing = await db.task.find_unique(
+            where={"id": task_id},
+            include={"kanbans": True},
+        )
         await db.task.delete(where={"id": task_id})
+        if existing:
+            try:
+                project_id = getattr(getattr(existing, "kanbans", None), "project_id", None)
+                if project_id:
+                    await db.taskactivity.create(
+                        data={
+                            "taskId": existing.id,
+                            "projectId": project_id,
+                            "actorId": current_user.id,
+                            "action": "deleted",
+                            "taskTitle": existing.title,
+                            "status": existing.status,
+                        }
+                    )
+            except Exception as log_err:
+                logger.warning(f"Falha ao registrar atividade de exclusão da tarefa {task_id}: {log_err}")
         return {"message": "Tarefa excluída com sucesso."}
     except Exception as e:
         logger.error(f"Erro ao excluir tarefa {task_id}: {e}")

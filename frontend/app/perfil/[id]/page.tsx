@@ -35,6 +35,15 @@ export default function UserProfilePage() {
 
   // Controle de permissão de edição (apenas o dono pode editar)
   const [isOwner, setIsOwner] = useState(false);
+  const [contribPeriod, setContribPeriod] = useState<"week" | "month" | "year">("week");
+  const [contribData, setContribData] = useState<{
+    total: number;
+    buckets: { label: string; count: number }[];
+  }>({ total: 0, buckets: [] });
+  const [loadingContrib, setLoadingContrib] = useState(false);
+  const [userProjects, setUserProjects] = useState<
+    { id: string; name: string; description?: string | null; image_url?: string | null; created_at?: string | null }[]
+  >([]);
   const [isEditing, setIsEditing] = useState(false);
 
   useEffect(() => {
@@ -89,6 +98,56 @@ export default function UserProfilePage() {
 
     fetchUser();
   }, [userId]);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    let active = true;
+    const fetchContributions = async () => {
+      setLoadingContrib(true);
+      try {
+        const res = await fetch(
+          `${API_BASE_URL}/api/users/${profile.id}/contributions?period=${contribPeriod}`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active) {
+          setContribData({
+            total: data.total || 0,
+            buckets: Array.isArray(data.buckets) ? data.buckets : [],
+          });
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (active) setLoadingContrib(false);
+      }
+    };
+    fetchContributions();
+    return () => {
+      active = false;
+    };
+  }, [profile?.id, contribPeriod]);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    let active = true;
+    const fetchUserProjects = async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/users/${profile.id}/projects`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active) {
+          setUserProjects(Array.isArray(data.projects) ? data.projects : []);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    fetchUserProjects();
+    return () => {
+      active = false;
+    };
+  }, [profile?.id]);
 
   const handleSaveProfile = ({
     firstName,
@@ -245,12 +304,176 @@ export default function UserProfilePage() {
         {/* Divisória / Espaço */}
         <div className="w-full my-12 border-b border-zinc-100" />
 
-        {/* Estado Vazio de Contribuições */}
-        <div className="w-full flex flex-col items-center justify-center py-12 text-center">
-          <FaUserCircle className="text-zinc-400 text-6xl md:text-7xl mb-4 opacity-70" />
-          <p className="text-zinc-500 text-lg md:text-xl font-light tracking-wide">
-            Você ainda não possui nenhuma contribuição
-          </p>
+        {/* Gráfico de Contribuições */}
+        <div className="w-full bg-white rounded-3xl border border-zinc-200/80 shadow-sm p-6 md:p-8">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <div>
+              <h2 className="text-lg font-extrabold text-zinc-900">
+                Tarefas Concluídas
+              </h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                {contribData.total}{" "}
+                {contribData.total === 1 ? "tarefa concluída" : "tarefas concluídas"}{" "}
+                {contribPeriod === "week"
+                  ? "nesta semana"
+                  : contribPeriod === "month"
+                    ? "neste mês"
+                    : "neste ano"}
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-xl bg-zinc-100 p-1 self-start sm:self-auto">
+              {(
+                [
+                  { id: "week", label: "Semana" },
+                  { id: "month", label: "Mês" },
+                  { id: "year", label: "Ano" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setContribPeriod(tab.id)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    contribPeriod === tab.id
+                      ? "bg-white text-brand-blue shadow-xs"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loadingContrib ? (
+            <div className="h-48 flex items-center justify-center text-xs text-zinc-400">
+              Carregando gráfico...
+            </div>
+          ) : contribData.buckets.length === 0 ? (
+            <div className="h-48 flex flex-col items-center justify-center text-center text-zinc-400">
+              <FaUserCircle className="text-4xl mb-2 opacity-60" />
+              <p className="text-xs">Nenhuma contribuição registrada.</p>
+            </div>
+          ) : (
+            (() => {
+              const rawMax = Math.max(5, ...contribData.buckets.map((b) => b.count));
+              const step = Math.ceil(rawMax / 5);
+              const yMax = step * 5;
+              const yTicks = [yMax, yMax - step, yMax - step * 2, yMax - step * 3, yMax - step * 4, 0];
+
+              return (
+                <div className="w-full overflow-x-auto pb-2">
+                  <div className="min-w-[440px] flex gap-3 pt-2">
+                    {/* Eixo Y */}
+                    <div className="h-44 flex flex-col justify-between items-end pr-2 text-[11px] font-medium text-zinc-400 select-none shrink-0 pb-6">
+                      {yTicks.map((tick) => (
+                        <span key={tick} className="leading-none">
+                          {tick}
+                        </span>
+                      ))}
+                    </div>
+
+                    {/* Área das Barras */}
+                    <div className="flex-1 relative h-44 pb-6">
+                      {/* Linhas horizontais cinzas */}
+                      <div className="absolute inset-0 bottom-6 flex flex-col justify-between pointer-events-none">
+                        {yTicks.map((tick) => (
+                          <div
+                            key={tick}
+                            className="w-full border-t border-zinc-200/70"
+                          />
+                        ))}
+                      </div>
+
+                      <div className="relative z-10 h-full flex items-end gap-1.5 sm:gap-2.5">
+                        {contribData.buckets.map((bucket) => {
+                          const heightPct = Math.round((bucket.count / yMax) * 100);
+                          return (
+                            <div
+                              key={bucket.label}
+                              className="flex-1 flex flex-col items-center justify-end h-full group relative"
+                              title={`${bucket.label}: ${bucket.count} ${
+                                bucket.count === 1 ? "tarefa" : "tarefas"
+                              }`}
+                            >
+                              <div className="w-full flex-1 flex flex-col items-center justify-end">
+                                {bucket.count > 0 ? (
+                                  <>
+                                    <span className="text-[10px] font-bold text-brand-blue mb-1 leading-none">
+                                      {bucket.count}
+                                    </span>
+                                    <div
+                                      style={{
+                                        height: `${Math.max(heightPct, 6)}%`,
+                                      }}
+                                      className="w-full max-w-[32px] bg-brand-blue group-hover:bg-brand-blue-deep rounded-t-lg transition-all duration-300"
+                                    />
+                                  </>
+                                ) : (
+                                  <div className="w-full max-w-[32px] h-1 bg-brand-blue/35 rounded-full" />
+                                )}
+                              </div>
+                              <span className="absolute -bottom-6 text-[11px] font-medium text-zinc-500 truncate max-w-full">
+                                {bucket.label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          )}
+        </div>
+
+        {/* Trilha de Projetos */}
+        <div className="w-full mt-8 bg-white rounded-3xl border border-zinc-200/80 shadow-sm p-6 md:p-8">
+          <div className="mb-6">
+            <h2 className="text-lg font-extrabold text-zinc-900">
+              Trilha de Projetos
+            </h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Projetos em que {displayName} já participou
+            </p>
+          </div>
+
+          {userProjects.length === 0 ? (
+            <p className="text-xs text-zinc-400 py-6 text-center">
+              Nenhum projeto vinculado ainda.
+            </p>
+          ) : (
+            <div className="relative pl-6 space-y-6 before:content-[''] before:absolute before:left-[9px] before:top-2 before:bottom-2 before:w-0.5 before:bg-zinc-200">
+              {userProjects.map((proj) => (
+                <Link
+                  key={proj.id}
+                  href={`/projetos/${proj.id}`}
+                  className="relative block group"
+                >
+                  <span className="absolute -left-6 top-1.5 w-5 h-5 rounded-full bg-white border-4 border-brand-blue group-hover:scale-110 transition-transform" />
+                  <div className="rounded-2xl border border-zinc-200/70 bg-zinc-50/70 group-hover:bg-white group-hover:border-brand-blue/40 group-hover:shadow-sm p-4 transition-all">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-zinc-900 group-hover:text-brand-blue transition-colors">
+                        {proj.name}
+                      </h3>
+                      {proj.created_at && (
+                        <span className="text-[11px] font-medium text-zinc-400 shrink-0">
+                          {proj.created_at.slice(0, 10).split("-").reverse().join("/")}
+                        </span>
+                      )}
+                    </div>
+                    {proj.description && (
+                      <p className="text-xs text-zinc-500 mt-1 line-clamp-2">
+                        {proj.description}
+                      </p>
+                    )}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
