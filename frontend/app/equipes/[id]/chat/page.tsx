@@ -28,6 +28,7 @@ import {
   FiFileText,
   FiUploadCloud,
   FiEdit2,
+  FiArrowDown,
 } from "react-icons/fi";
 import { FaCrown } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
@@ -121,6 +122,11 @@ export default function TeamChatPage() {
   const [leavingTeam, setLeavingTeam] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
+  const prevChannelRef = useRef<string | null>(null);
+  const lastMessageIdRef = useRef<string | null>(null);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Headers de autenticação
@@ -378,10 +384,42 @@ export default function TeamChatPage() {
     return () => clearInterval(interval);
   }, [teamId, currentChannel]);
 
-  // Auto scroll para a última mensagem
-  useEffect(() => {
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isNearBottomRef.current = distanceFromBottom < 120;
+    setShowScrollToBottom(distanceFromBottom > 180);
+  };
+
+  const scrollToLatestMessages = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+  };
+
+  // Auto scroll apenas ao trocar de canal ou quando chegar nova mensagem estando perto do final
+  useEffect(() => {
+    const latestId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    const channelChanged = prevChannelRef.current !== currentChannel;
+    const hasNewMessage = latestId !== lastMessageIdRef.current;
+
+    if (channelChanged) {
+      prevChannelRef.current = currentChannel;
+      lastMessageIdRef.current = latestId;
+      isNearBottomRef.current = true;
+      setShowScrollToBottom(false);
+      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+      return;
+    }
+
+    if (hasNewMessage) {
+      lastMessageIdRef.current = latestId;
+      if (isNearBottomRef.current) {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }
+    }
+  }, [messages, currentChannel]);
 
   // Enviar Mensagem
   const handleSendMessage = async (e?: React.FormEvent) => {
@@ -1111,7 +1149,11 @@ export default function TeamChatPage() {
         </header>
 
         {/* FEED DE MENSAGENS */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        <div
+          ref={messagesContainerRef}
+          onScroll={handleMessagesScroll}
+          className="flex-1 overflow-y-auto p-6 space-y-4"
+        >
           {/* Boas-vindas ao canal */}
           <div className="pb-6 border-b border-zinc-800/60">
             <div className="w-12 h-12 rounded-2xl bg-zinc-800 flex items-center justify-center text-2xl mb-3 border border-zinc-700/50">
@@ -1325,7 +1367,19 @@ export default function TeamChatPage() {
         </div>
 
         {/* 3. SLACK MESSAGE COMPOSER (Barra Rica de Envio) */}
-        <div className="p-4 border-t border-zinc-800/80 bg-zinc-900/70">
+        <div className="p-4 border-t border-zinc-800/80 bg-zinc-900/70 relative">
+          {showScrollToBottom && (
+            <div className="absolute -top-12 left-1/2 -translate-x-1/2 z-20">
+              <button
+                type="button"
+                onClick={scrollToLatestMessages}
+                className="bg-brand-blue hover:bg-brand-blue-deep active:scale-95 text-white px-4 py-1.5 rounded-full text-xs font-bold shadow-lg shadow-brand-blue/30 flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <FiArrowDown size={14} />
+                <span>Ver mais recentes</span>
+              </button>
+            </div>
+          )}
           <form
             onSubmit={handleSendMessage}
             className="rounded-2xl border border-zinc-700/80 bg-[#16161a] focus-within:border-brand-blue transition-all duration-200 overflow-hidden shadow-lg"
