@@ -3,7 +3,7 @@ import re
 from uuid import uuid4
 from typing import List, Optional
 from pydantic import BaseModel
-from fastapi import APIRouter, HTTPException, Header, Depends, status, Query, Body, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Header, Depends, status, Query, Body, UploadFile, File
 from app.database import get_supabase_client, get_supabase_admin_client, db
 from app.schemas.teams import (
     TeamCreate,
@@ -755,30 +755,83 @@ async def list_team_messages(
         )
 
 
+async def _dispatch_message_notifications(
+    team_id: str,
+    sender_id: str,
+    sender_name: str,
+    channel_name: str,
+    message_content: str,
+):
+    """Executa detecção de @menções e notificações da equipe em segundo plano após responder ao cliente."""
+    try:
+        content_lower = message_content.lower()
+        if "@" in content_lower:
+            team_with_members = await db.team.find_unique(
+                where={"id": team_id},
+                include={"owner": True, "members": True},
+            )
+            if team_with_members:
+                candidates = []
+                if getattr(team_with_members, "owner", None):
+                    candidates.append(team_with_members.owner)
+                for m in getattr(team_with_members, "members", []) or []:
+                    if all(c.id != m.id for c in candidates):
+                        candidates.append(m)
+
+                preview = message_content[:120] + ("..." if len(message_content) > 120 else "")
+                has_all_mention = bool(re.search(r"(?:^|\s)@all(?:\b|$)", content_lower))
+
+                for member in candidates:
+                    first = (getattr(member, "firstName", None) or "").strip()
+                    last = (getattr(member, "lastName", None) or "").strip()
+                    full = f"{first} {last}".strip()
+                    tokens = [t.lower() for t in (full, first) if t]
+                    is_directly_mentioned = any(f"@{tok}" in content_lower for tok in tokens)
+                    is_all_target = has_all_mention and member.id != sender_id
+
+                    if is_directly_mentioned or is_all_target:
+                        await db.notification.create(
+                            data={
+                                "userId": member.id,
+                                "title": (
+                                    f"Você foi mencionado (@all) em #{channel_name}"
+                                    if is_all_target and not is_directly_mentioned
+                                    else f"Você foi mencionado em #{channel_name}"
+                                ),
+                                "message": f'{sender_name} mencionou você: "{preview}"',
+                                "type": "mention",
+                                "link": f"/equipes/{team_id}/chat",
+                            }
+                        )
+    except Exception as mention_err:
+        logger.warning(f"Falha ao processar menções na equipe {team_id}: {mention_err}")
+
+    try:
+        await notify_team_members_new_message(
+            team_id=team_id,
+            sender_id=sender_id,
+            channel=channel_name,
+            message_content=message_content,
+        )
+    except Exception as notif_err:
+        logger.warning(f"Falha não-bloqueante ao gerar notificações para a equipe {team_id}: {notif_err}")
+
+
 @router.post("/{team_id}/messages", response_model=TeamMessageResponse, status_code=status.HTTP_201_CREATED)
 async def send_team_message(
     team_id: str,
     data: TeamMessageCreate,
+    background_tasks: BackgroundTasks,
     token: Optional[str] = Depends(get_optional_token)
 ):
     """
     Envia uma nova mensagem para a equipe no canal especificado.
-    Suporta tipos: 'chat', 'progress' (andamento), 'impediment' (bloqueio), 'milestone' (entrega).
+    Otimizado: apenas 1 escrita no banco antes da resposta; notificações e @menções rodam em background.
     """
     if db is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Banco de dados não conectado."
-        )
-
-    team = await db.team.find_unique(
-        where={"id": team_id},
-        include={"members": True}
-    )
-    if not team:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Equipe não encontrada."
         )
 
     sender_id = data.user_id
@@ -791,85 +844,49 @@ async def send_team_message(
             detail="Autenticação necessária para enviar mensagens na equipe."
         )
 
-    await ensure_user_in_prisma(sender_id)
-
-    # Se a equipe for privada, restringe aos membros ou ao dono
-    if team.isPrivate:
-        allowed_ids = set([team.ownerId] + [m.id for m in getattr(team, "members", [])])
-        if sender_id not in allowed_ids:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Você precisa ser membro desta equipe privada para enviar mensagens."
-            )
-
     channel_name = (data.channel or "geral").strip().lower()
-    msg_type = (data.type or "chat").strip().lower()
+    content_clean = data.content.strip()
 
     try:
-        new_msg = await db.teammessage.create(
-            data={
-                "content": data.content.strip(),
-                "channel": channel_name,
-                "teamId": team_id,
-                "userId": sender_id,
-            },
-            include={"user": True}
+        try:
+            new_msg = await db.teammessage.create(
+                data={
+                    "content": content_clean,
+                    "channel": channel_name,
+                    "teamId": team_id,
+                    "userId": sender_id,
+                },
+                include={"user": True}
+            )
+        except Exception:
+            await ensure_user_in_prisma(sender_id)
+            new_msg = await db.teammessage.create(
+                data={
+                    "content": content_clean,
+                    "channel": channel_name,
+                    "teamId": team_id,
+                    "userId": sender_id,
+                },
+                include={"user": True}
+            )
+
+        sender_user = getattr(new_msg, "user", None)
+        sender_name = (
+            f"{getattr(sender_user, 'firstName', '') or ''} {getattr(sender_user, 'lastName', '') or ''}".strip()
+            or getattr(sender_user, "email", None)
+            or "Alguém"
         )
 
-        # Detecta menções (@nome) e cria notificações dedicadas
-        try:
-            content_lower = new_msg.content.lower()
-            if "@" in content_lower:
-                team_with_members = await db.team.find_unique(
-                    where={"id": team_id},
-                    include={"owner": True, "members": True},
-                )
-                if team_with_members:
-                    candidates = []
-                    if getattr(team_with_members, "owner", None):
-                        candidates.append(team_with_members.owner)
-                    for m in getattr(team_with_members, "members", []) or []:
-                        if all(c.id != m.id for c in candidates):
-                            candidates.append(m)
+        background_tasks.add_task(
+            _dispatch_message_notifications,
+            team_id,
+            sender_id,
+            sender_name,
+            channel_name,
+            new_msg.content,
+        )
 
-                    sender_user = getattr(new_msg, "user", None)
-                    sender_name = (
-                        f"{getattr(sender_user, 'firstName', '') or ''} {getattr(sender_user, 'lastName', '') or ''}".strip()
-                        or getattr(sender_user, "email", None)
-                        or "Alguém"
-                    )
-                    preview = new_msg.content[:120] + ("..." if len(new_msg.content) > 120 else "")
-
-                    for member in candidates:
-                        first = (getattr(member, "firstName", None) or "").strip()
-                        last = (getattr(member, "lastName", None) or "").strip()
-                        full = f"{first} {last}".strip()
-                        tokens = [t.lower() for t in (full, first) if t]
-                        if any(f"@{tok}" in content_lower for tok in tokens):
-                            await db.notification.create(
-                                data={
-                                    "userId": member.id,
-                                    "title": f"Você foi mencionado em #{channel_name}",
-                                    "message": f'{sender_name} mencionou você: "{preview}"',
-                                    "type": "mention",
-                                    "link": f"/equipes/{team_id}/chat",
-                                }
-                            )
-        except Exception as mention_err:
-            logger.warning(f"Falha ao processar menções na equipe {team_id}: {mention_err}")
-
-        # Dispara notificações para os demais membros e owner da equipe
-        try:
-            await notify_team_members_new_message(
-                team_id=team_id,
-                sender_id=sender_id,
-                channel=channel_name,
-                message_content=new_msg.content
-            )
-        except Exception as notif_err:
-            logger.warning(f"Falha não-bloqueante ao gerar notificações para a equipe {team_id}: {notif_err}")
-
-        return format_message_response(new_msg, team_owner_id=team.ownerId)
+        return format_message_response(new_msg, team_owner_id=None)
     except Exception as e:
         logger.error(f"Erro ao registrar mensagem na equipe {team_id}: {e}")
         raise HTTPException(

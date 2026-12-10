@@ -535,6 +535,33 @@ export default function TeamChatPage() {
 
   // Atalhos de teclado no textarea
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionQuery !== null && mentionCandidates.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionActiveIndex((prev) => (prev + 1) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionActiveIndex(
+          (prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length
+        );
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const chosen = mentionCandidates[mentionActiveIndex] || mentionCandidates[0];
+        if (chosen) {
+          handleSelectMention(chosen);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionQuery(null);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSendMessage();
@@ -582,6 +609,7 @@ export default function TeamChatPage() {
   // Identifica se o usuário atual é o Dono da Equipe
   const isOwner = Boolean(currentUserId && team?.owner_id && currentUserId === team.owner_id);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<
@@ -676,28 +704,57 @@ export default function TeamChatPage() {
     return list;
   })();
 
-  const mentionCandidates =
+  const mentionCandidates: {
+    id: string;
+    full_name?: string | null;
+    email: string;
+    avatar_url?: string | null;
+    isAll?: boolean;
+  }[] =
     mentionQuery === null
       ? []
-      : teamParticipants.filter((p) => {
-          const label = (p.full_name || p.email).toLowerCase();
-          return label.includes(mentionQuery.toLowerCase());
-        });
+      : [
+          ...("all".includes(mentionQuery.toLowerCase()) ||
+          "todos".includes(mentionQuery.toLowerCase())
+            ? [
+                {
+                  id: "__all__",
+                  full_name: "all",
+                  email: "Notificar todos os membros da equipe",
+                  avatar_url: null,
+                  isAll: true,
+                },
+              ]
+            : []),
+          ...teamParticipants.filter((p) => {
+            const label = (p.full_name || p.email).toLowerCase();
+            return label.includes(mentionQuery.toLowerCase());
+          }),
+        ];
 
   const handleComposerChange = (value: string) => {
     setInputText(value);
     const match = value.match(/(?:^|\s)@([^\s@]*)$/);
     if (match) {
       setMentionQuery(match[1]);
+      setMentionActiveIndex(0);
     } else {
       setMentionQuery(null);
+      setMentionActiveIndex(0);
     }
   };
 
-  const handleSelectMention = (member: { full_name?: string | null; email: string }) => {
-    const mentionName = (member.full_name || member.email.split("@")[0]).trim();
+  const handleSelectMention = (member: {
+    full_name?: string | null;
+    email: string;
+    isAll?: boolean;
+  }) => {
+    const mentionName = member.isAll
+      ? "all"
+      : (member.full_name || member.email.split("@")[0]).trim();
     setInputText((prev) => prev.replace(/(^|\s)@[^\s@]*$/, `$1@${mentionName} `));
     setMentionQuery(null);
+    setMentionActiveIndex(0);
     textareaRef.current?.focus();
   };
 
@@ -1498,21 +1555,39 @@ export default function TeamChatPage() {
                   <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Mencionar membro
                   </p>
-                  {mentionCandidates.map((member) => (
+                  {mentionCandidates.map((member, idx) => (
                     <button
                       key={member.id}
                       type="button"
                       onClick={() => handleSelectMention(member)}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-brand-blue/25 text-left text-xs text-zinc-200 transition-colors cursor-pointer"
+                      onMouseEnter={() => setMentionActiveIndex(idx)}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                        idx === mentionActiveIndex
+                          ? "bg-brand-blue/35 text-white"
+                          : "text-zinc-200 hover:bg-brand-blue/25"
+                      }`}
                     >
-                      <img
-                        src={member.avatar_url || "/Avatar1.svg"}
-                        alt={member.full_name || member.email}
-                        className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0"
-                      />
-                      <span className="font-semibold text-white truncate">
-                        {member.full_name || member.email}
-                      </span>
+                      {member.isAll ? (
+                        <div className="w-6 h-6 rounded-full bg-brand-blue/30 text-brand-rock border border-brand-rock/40 flex items-center justify-center shrink-0">
+                          <FiUsers size={12} />
+                        </div>
+                      ) : (
+                        <img
+                          src={member.avatar_url || "/Avatar1.svg"}
+                          alt={member.full_name || member.email}
+                          className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <span className="font-semibold text-white truncate block">
+                          {member.isAll ? "@all" : member.full_name || member.email}
+                        </span>
+                        {member.isAll && (
+                          <span className="text-[10px] text-zinc-400 truncate block">
+                            Notificar todos os membros da equipe
+                          </span>
+                        )}
+                      </div>
                     </button>
                   ))}
                 </div>
