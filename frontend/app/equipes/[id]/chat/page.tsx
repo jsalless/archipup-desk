@@ -24,6 +24,9 @@ import {
   FiUserPlus,
   FiLogOut,
   FiShield,
+  FiPaperclip,
+  FiFileText,
+  FiUploadCloud,
 } from "react-icons/fi";
 import { FaCrown } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
@@ -532,6 +535,70 @@ export default function TeamChatPage() {
   // Identifica se o usuário atual é o Dono da Equipe
   const isOwner = Boolean(currentUserId && team?.owner_id && currentUserId === team.owner_id);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0 || !teamId) return;
+
+    const token =
+      typeof window !== "undefined"
+        ? localStorage.getItem("partner_token") || sessionStorage.getItem("partner_token")
+        : null;
+    if (!token) {
+      toast.error("Faça login novamente para enviar arquivos.");
+      return;
+    }
+
+    setUploadingMedia(true);
+    try {
+      for (const file of files) {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        const uploadRes = await fetch(`${API_BASE_URL}/api/teams/${teamId}/upload`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+        const uploadData = await uploadRes.json().catch(() => ({}));
+        if (!uploadRes.ok) {
+          throw new Error(uploadData.detail || `Erro ao enviar ${file.name}.`);
+        }
+
+        const safeLabel = (uploadData.name || file.name).replace(/[\[\]|()]/g, "_");
+        const marker = `[media:${uploadData.kind || "file"}|${safeLabel}](${uploadData.url})`;
+
+        const msgRes = await fetch(`${API_BASE_URL}/api/teams/${teamId}/messages`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            content: marker,
+            channel: activeChannelObj.name,
+            type: "chat",
+          }),
+        });
+        const msgData = await msgRes.json().catch(() => ({}));
+        if (!msgRes.ok) {
+          throw new Error(msgData.detail || "Erro ao registrar arquivo no chat.");
+        }
+        setMessages((prev) => [...prev, msgData]);
+      }
+      toast.success(
+        files.length === 1 ? "Arquivo enviado!" : `${files.length} arquivos enviados!`
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Erro ao enviar arquivo.");
+    } finally {
+      setUploadingMedia(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
   const teamParticipants = (() => {
     const list: { id: string; full_name?: string | null; email: string; avatar_url?: string | null }[] = [];
@@ -568,33 +635,104 @@ export default function TeamChatPage() {
   };
 
   const renderMessageContent = (content: string) => {
-    const knownNames = teamParticipants
-      .flatMap((p) => {
-        const full = (p.full_name || "").trim();
-        const first = full.split(/\s+/)[0] || "";
-        return [full, first].filter(Boolean);
-      })
-      .sort((a, b) => b.length - a.length)
-      .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const mediaRegex = /\[media:(image|video|file)\|([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+    const elements: React.ReactNode[] = [];
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
 
-    const pattern =
-      knownNames.length > 0
-        ? new RegExp(`(@(?:${knownNames.join("|")}|[\\wÀ-ÿ.-]+))`, "gi")
-        : /(@[\wÀ-ÿ.-]+)/gi;
+    const renderTextWithMentions = (text: string, keyPrefix: string) => {
+      if (!text) return null;
+      const knownNames = teamParticipants
+        .flatMap((p) => {
+          const full = (p.full_name || "").trim();
+          const first = full.split(/\s+/)[0] || "";
+          return [full, first].filter(Boolean);
+        })
+        .sort((a, b) => b.length - a.length)
+        .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 
-    const parts = content.split(pattern);
-    return parts.map((part, idx) =>
-      part.startsWith("@") && part.length > 1 ? (
-        <span
-          key={idx}
-          className="inline-block bg-brand-blue/30 text-brand-rock font-semibold px-1.5 py-0.5 rounded-md border border-brand-rock/30"
-        >
-          {part}
+      const pattern =
+        knownNames.length > 0
+          ? new RegExp(`(@(?:${knownNames.join("|")}|[\\wÀ-ÿ.-]+))`, "gi")
+          : /(@[\wÀ-ÿ.-]+)/gi;
+
+      return text.split(pattern).map((part, idx) =>
+        part.startsWith("@") && part.length > 1 ? (
+          <span
+            key={`${keyPrefix}-${idx}`}
+            className="inline-block bg-brand-blue/30 text-brand-rock font-semibold px-1.5 py-0.5 rounded-md border border-brand-rock/30"
+          >
+            {part}
+          </span>
+        ) : (
+          <span key={`${keyPrefix}-${idx}`}>{part}</span>
+        )
+      );
+    };
+
+    while ((match = mediaRegex.exec(content)) !== null) {
+      if (match.index > lastIndex) {
+        elements.push(
+          <span key={`txt-${lastIndex}`}>
+            {renderTextWithMentions(content.slice(lastIndex, match.index), `t-${lastIndex}`)}
+          </span>
+        );
+      }
+
+      const [, kind, label, url] = match;
+      if (kind === "image") {
+        elements.push(
+          <a
+            key={`img-${match.index}`}
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block mt-2 max-w-sm"
+          >
+            <img
+              src={url}
+              alt={label}
+              className="rounded-xl border border-zinc-700/80 max-h-72 object-contain bg-zinc-900/60 hover:opacity-95 transition-opacity"
+            />
+          </a>
+        );
+      } else if (kind === "video") {
+        elements.push(
+          <div key={`vid-${match.index}`} className="mt-2 max-w-md">
+            <video
+              src={url}
+              controls
+              className="w-full rounded-xl border border-zinc-700/80 max-h-80 bg-black"
+            />
+          </div>
+        );
+      } else {
+        elements.push(
+          <a
+            key={`file-${match.index}`}
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-zinc-800/90 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-100 transition-colors"
+          >
+            <FiFileText size={16} className="text-brand-rock shrink-0" />
+            <span className="font-semibold truncate max-w-[260px]">{label}</span>
+          </a>
+        );
+      }
+
+      lastIndex = mediaRegex.lastIndex;
+    }
+
+    if (lastIndex < content.length) {
+      elements.push(
+        <span key={`txt-end-${lastIndex}`}>
+          {renderTextWithMentions(content.slice(lastIndex), `te-${lastIndex}`)}
         </span>
-      ) : (
-        <span key={idx}>{part}</span>
-      )
-    );
+      );
+    }
+
+    return elements;
   };
 
 
@@ -801,7 +939,36 @@ export default function TeamChatPage() {
       </aside>
 
       {/* 2. ÁREA CENTRAL DO CHAT (Estilo Slack) */}
-      <main className="flex-1 flex flex-col h-full bg-[#1e1e24] overflow-hidden">
+      <main
+        className="flex-1 flex flex-col h-full bg-[#1e1e24] overflow-hidden relative"
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!isDragOver) setIsDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setIsDragOver(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            handleUploadFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+        {isDragOver && (
+          <div className="absolute inset-0 z-40 bg-brand-blue/25 backdrop-blur-xs border-2 border-dashed border-brand-rock flex flex-col items-center justify-center pointer-events-none">
+            <div className="bg-zinc-900/95 border border-brand-rock/40 rounded-3xl px-8 py-6 flex flex-col items-center gap-2 shadow-2xl">
+              <FiUploadCloud size={36} className="text-brand-rock" />
+              <p className="text-sm font-bold text-white">
+                Solte o arquivo para enviar em #{activeChannelObj.name}
+              </p>
+              <p className="text-xs text-zinc-400">
+                Imagens, vídeos e documentos (máx. 50MB)
+              </p>
+            </div>
+          </div>
+        )}
         {/* Header do Canal */}
         <header className="h-16 px-6 border-b border-zinc-800/90 bg-zinc-900/70 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
@@ -1010,8 +1177,31 @@ export default function TeamChatPage() {
                 Conversando em #{activeChannelObj.name}
               </span>
 
-              {/* Botões de Formatação Rápida */}
+              {/* Botões de Formatação Rápida e Upload */}
               <div className="flex items-center gap-1 text-zinc-400">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      handleUploadFiles(e.target.files);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingMedia}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-1.5 hover:bg-zinc-800 hover:text-white rounded-lg transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1 text-xs"
+                  title="Enviar imagem, vídeo ou documento"
+                >
+                  <FiPaperclip size={14} />
+                  {uploadingMedia && <span className="text-[11px]">Enviando...</span>}
+                </button>
+                <div className="w-px h-4 bg-zinc-800 mx-0.5" />
                 <button
                   type="button"
                   onClick={() => insertFormat("**", "**")}

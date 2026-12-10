@@ -463,39 +463,6 @@ async def get_current_user_activity(
 
     events: list[tuple[datetime, dict]] = []
 
-    if team_ids:
-        messages = await db.teammessage.find_many(
-            where={"teamId": {"in": team_ids}},
-            include={"team": True, "user": True},
-            order={"createdAt": "desc"},
-            take=20,
-        )
-        for message in messages:
-            sender = getattr(message, "user", None)
-            team = getattr(message, "team", None)
-            first_name = getattr(sender, "firstName", "") or ""
-            last_name = getattr(sender, "lastName", "") or ""
-            sender_name = f"{first_name} {last_name}".strip() or "Membro da equipe"
-            occurred_at = message.createdAt
-            events.append(
-                (
-                    occurred_at,
-                    {
-                        "id": f"message-{message.id}",
-                        "kind": "message",
-                        "occurred_at": occurred_at.isoformat(),
-                        "actor_name": sender_name,
-                        "team_name": getattr(team, "name", None),
-                        "content": message.content,
-                        "project_name": None,
-                        "task_title": None,
-                        "status": None,
-                        "action": None,
-                        "href": f"/equipes/{message.teamId}/chat",
-                    },
-                )
-            )
-
     if project_ids:
         project_names = {
             project.id: project.name

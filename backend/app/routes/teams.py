@@ -1,7 +1,9 @@
 import logging
+import re
+from uuid import uuid4
 from typing import List, Optional
 from pydantic import BaseModel
-from fastapi import APIRouter, HTTPException, Header, Depends, status, Query, Body
+from fastapi import APIRouter, HTTPException, Header, Depends, status, Query, Body, UploadFile, File
 from app.database import get_supabase_client, get_supabase_admin_client, db
 from app.schemas.teams import (
     TeamCreate,
@@ -870,6 +872,74 @@ async def send_team_message(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Erro ao enviar mensagem: {str(e)}"
+        )
+
+
+@router.post("/{team_id}/upload")
+async def upload_team_media(
+    team_id: str,
+    file: UploadFile = File(...),
+    token: Optional[str] = Depends(get_optional_token),
+):
+    """
+    Faz upload de imagem, vídeo ou documento para o Supabase Storage (bucket chat-media)
+    e retorna a URL pública para envio no chat da equipe.
+    """
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Autenticação necessária para enviar arquivos.",
+        )
+
+    content = await file.read()
+    max_size = 50 * 1024 * 1024  # 50 MB
+    if len(content) > max_size:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="O arquivo excede o limite de 50 MB.",
+        )
+
+    original_name = file.filename or "arquivo"
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", original_name)
+    storage_path = f"{team_id}/{uuid4().hex}_{safe_name}"
+    content_type = file.content_type or "application/octet-stream"
+    bucket_name = "chat-media"
+
+    admin_client = get_supabase_admin_client()
+    try:
+        try:
+            admin_client.storage.create_bucket(bucket_name, options={"public": True})
+        except Exception:
+            # Bucket provavelmente já existe
+            pass
+
+        admin_client.storage.from_(bucket_name).upload(
+            path=storage_path,
+            file=content,
+            file_options={"content-type": content_type, "upsert": "true"},
+        )
+        public_url = admin_client.storage.from_(bucket_name).get_public_url(storage_path)
+        if isinstance(public_url, dict):
+            public_url = public_url.get("publicUrl") or public_url.get("publicURL") or ""
+
+        if content_type.startswith("image/"):
+            media_kind = "image"
+        elif content_type.startswith("video/"):
+            media_kind = "video"
+        else:
+            media_kind = "file"
+
+        return {
+            "url": public_url,
+            "name": original_name,
+            "content_type": content_type,
+            "kind": media_kind,
+        }
+    except Exception as e:
+        logger.error(f"Erro ao fazer upload de arquivo no chat da equipe {team_id}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erro ao enviar arquivo: {str(e)}",
         )
 
 

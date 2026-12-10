@@ -695,7 +695,7 @@ export default function Home() {
                         </div>
                         <div>
                             <h3 className="font-bold text-zinc-900 text-base">Atividades Recentes do Time</h3>
-                            <p className="text-xs text-zinc-500">Mensagens e tarefas recentes das suas equipes</p>
+                            <p className="text-xs text-zinc-500">Tarefas recentes das suas equipes</p>
                         </div>
                     </div>
                     <Link
