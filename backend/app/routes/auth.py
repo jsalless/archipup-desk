@@ -120,12 +120,8 @@ def sanitize_user_metadata(user_metadata: Optional[dict]) -> dict:
 
 async def resolve_user_avatar(user_id: str, user_metadata: dict) -> tuple[str, str]:
     default_avatar = user_metadata.get("default_avatar") or "/Avatar1.svg"
-    avatar_url = (
-        user_metadata.get("avatar_url")
-        or user_metadata.get("picture")
-        or user_metadata.get("avatar")
-    )
-    if not avatar_url and db is not None:
+    avatar_url = None
+    if db is not None:
         try:
             profile = await db.user.find_unique(where={"id": user_id})
             if profile:
@@ -198,7 +194,11 @@ async def sso_verify(token: str = Depends(get_current_token)):
                 last_name=last_name,
                 full_name=full_name,
                 role=role,
-                avatar_url="/Avatar1.svg",
+                avatar_url=(
+                    (getattr(db_user, "avatarUrl", None) if db_user else None)
+                    or (getattr(db_user, "defaultAvatar", None) if db_user else None)
+                    or "/Avatar1.svg"
+                ),
                 created_at=str(user.created_at) if hasattr(user, "created_at") else None,
                 user_metadata=meta,
                 app_metadata=user.app_metadata,
