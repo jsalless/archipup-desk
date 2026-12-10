@@ -204,6 +204,46 @@ async def mark_all_as_read(
             detail=f"Erro ao atualizar notificações: {str(e)}"
         )
 
+@router.delete("", response_model=dict)
+@router.delete("/", response_model=dict)
+async def delete_all_notifications(
+    user_id: Optional[str] = Query(None, description="ID do usuário"),
+    token: Optional[str] = Depends(get_optional_token)
+):
+    """
+    Remove todas as notificações do usuário.
+    """
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Banco de dados não conectado."
+        )
+
+    resolved_user_id = user_id
+    if not resolved_user_id and token:
+        resolved_user_id = await resolve_current_user_id(token)
+
+    if not resolved_user_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Informe o user_id ou autentique-se via token Bearer."
+        )
+
+    try:
+        deleted_count = await db.notification.delete_many(
+            where={"userId": resolved_user_id}
+        )
+        return {
+            "message": "Todas as notificações foram removidas.",
+            "deleted_count": deleted_count,
+        }
+    except Exception as e:
+        logger.error(f"Erro ao remover todas as notificações: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erro ao remover notificações: {str(e)}"
+        )
+
 @router.delete("/{notification_id}", response_model=dict)
 async def delete_notification(notification_id: str):
     """

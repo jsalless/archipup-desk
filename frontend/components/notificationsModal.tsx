@@ -69,7 +69,7 @@ export function NotificationsModal({
     const router = useRouter();
     const [notifications, setNotifications] = useState<NotificationItem[]>([]);
     const [loading, setLoading] = useState(false);
-    const [filter, setFilter] = useState<"all" | "unread">("all");
+    const [filter, setFilter] = useState<"all" | "unread">("unread");
     const [isPending, startTransition] = useTransition();
 
     const getAuthHeaders = (): Record<string, string> => {
@@ -193,6 +193,33 @@ export function NotificationsModal({
         }
     };
 
+    const handleDeleteAll = async () => {
+        if (notifications.length === 0) return;
+
+        const previous = notifications;
+        setNotifications([]);
+        onUnreadCountChange?.(0);
+
+        try {
+            const url = userId
+                ? `${API_BASE_URL}/api/notifications?user_id=${encodeURIComponent(userId)}`
+                : `${API_BASE_URL}/api/notifications`;
+            const res = await fetch(url, {
+                method: "DELETE",
+                headers: getAuthHeaders()
+            });
+            if (!res.ok) {
+                throw new Error("Erro ao apagar notificações.");
+            }
+            toast.success("Todas as notificações foram apagadas.");
+        } catch (err) {
+            console.error("Erro ao apagar todas as notificações:", err);
+            setNotifications(previous);
+            onUnreadCountChange?.(previous.filter((n) => !n.read).length);
+            toast.error("Não foi possível apagar as notificações.");
+        }
+    };
+
     const filteredNotifications = notifications.filter((n) => {
         if (filter === "unread") return !n.read;
         return true;
@@ -239,16 +266,6 @@ export function NotificationsModal({
                 <div className="px-4 py-2.5 bg-white border-b border-zinc-100 flex items-center justify-between text-xs">
                     <div className="flex items-center space-x-1.5">
                         <button
-                            onClick={() => setFilter("all")}
-                            className={`px-3 py-1 rounded-full font-medium transition-colors cursor-pointer ${
-                                filter === "all"
-                                    ? "bg-zinc-900 text-white"
-                                    : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
-                            }`}
-                        >
-                            Todas ({notifications.length})
-                        </button>
-                        <button
                             onClick={() => setFilter("unread")}
                             className={`px-3 py-1 rounded-full font-medium transition-colors cursor-pointer ${
                                 filter === "unread"
@@ -258,18 +275,40 @@ export function NotificationsModal({
                         >
                             Não lidas ({unreadTotal})
                         </button>
+                        <button
+                            onClick={() => setFilter("all")}
+                            className={`px-3 py-1 rounded-full font-medium transition-colors cursor-pointer ${
+                                filter === "all"
+                                    ? "bg-zinc-900 text-white"
+                                    : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+                            }`}
+                        >
+                            Todas ({notifications.length})
+                        </button>
                     </div>
 
-                    {unreadTotal > 0 && (
-                        <button
-                            onClick={handleMarkAllAsRead}
-                            className="flex items-center space-x-1 text-xs text-brand-blue hover:text-brand-blue-deep font-semibold cursor-pointer transition-colors"
-                            title="Marcar todas como lidas"
-                        >
-                            <IoCheckmarkDoneOutline className="w-4 h-4" />
-                            <span>Ler todas</span>
-                        </button>
-                    )}
+                    <div className="flex items-center space-x-3">
+                        {filter === "all" && notifications.length > 0 && (
+                            <button
+                                onClick={handleDeleteAll}
+                                className="flex items-center space-x-1 text-xs text-red-500 hover:text-red-700 font-semibold cursor-pointer transition-colors"
+                                title="Apagar todas as notificações"
+                            >
+                                <FiTrash2 className="w-3.5 h-3.5" />
+                                <span>Apagar todas</span>
+                            </button>
+                        )}
+                        {unreadTotal > 0 && (
+                            <button
+                                onClick={handleMarkAllAsRead}
+                                className="flex items-center space-x-1 text-xs text-brand-blue hover:text-brand-blue-deep font-semibold cursor-pointer transition-colors"
+                                title="Marcar todas como lidas"
+                            >
+                                <IoCheckmarkDoneOutline className="w-4 h-4" />
+                                <span>Ler todas</span>
+                            </button>
+                        )}
+                    </div>
                 </div>
 
                 {/* Lista de Notificações */}
