@@ -669,7 +669,7 @@ export default function TeamChatPage() {
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
-    const renderTextWithMentions = (text: string, keyPrefix: string) => {
+    const renderTextWithMentions = (text: string, keyPrefix: string): React.ReactNode => {
       if (!text) return null;
       const knownNames = teamParticipants
         .flatMap((p) => {
@@ -680,12 +680,42 @@ export default function TeamChatPage() {
         .sort((a, b) => b.length - a.length)
         .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 
-      const pattern =
+      const mentionGroup =
         knownNames.length > 0
-          ? new RegExp(`(https?:\\/\\/[^\\s<]+|@(?:${knownNames.join("|")}|[\\wÀ-ÿ.-]+))`, "gi")
-          : /(https?:\/\/[^\s<]+|@[\wÀ-ÿ.-]+)/gi;
+          ? `@(?:${knownNames.join("|")}|[\\wÀ-ÿ.-]+)`
+          : `@[\\wÀ-ÿ.-]+`;
+
+      const pattern = new RegExp(
+        `(\`[^\`]+\`|\\*\\*[^*]+\\*\\*|\\*[^*\\n]+\\*|https?:\\/\\/[^\\s<]+|${mentionGroup})`,
+        "gi"
+      );
 
       return text.split(pattern).map((part, idx) => {
+        if (!part) return null;
+        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+          return (
+            <code
+              key={`${keyPrefix}-${idx}`}
+              className="px-1.5 py-0.5 rounded bg-zinc-800 text-brand-rock font-mono text-xs border border-zinc-700"
+            >
+              {part.slice(1, -1)}
+            </code>
+          );
+        }
+        if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+          return (
+            <strong key={`${keyPrefix}-${idx}`} className="font-bold text-white">
+              {renderTextWithMentions(part.slice(2, -2), `${keyPrefix}-b-${idx}`)}
+            </strong>
+          );
+        }
+        if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+          return (
+            <em key={`${keyPrefix}-${idx}`} className="italic">
+              {renderTextWithMentions(part.slice(1, -1), `${keyPrefix}-i-${idx}`)}
+            </em>
+          );
+        }
         if (/^https?:\/\//i.test(part)) {
           return (
             <a
