@@ -33,9 +33,16 @@ import {
 } from "react-icons/fi";
 import { FaCrown } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
+import { createClient, RealtimeChannel } from "@supabase/supabase-js";
 import { toast } from "react-toastify";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const realtimeSupabase =
+  SUPABASE_URL && SUPABASE_ANON_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+    : null;
 
 interface TeamMember {
   id: string;
@@ -124,6 +131,7 @@ export default function TeamChatPage() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const realtimeChannelRef = useRef<RealtimeChannel | null>(null);
   const isNearBottomRef = useRef(true);
   const prevChannelRef = useRef<string | null>(null);
   const lastMessageIdRef = useRef<string | null>(null);
@@ -362,7 +370,14 @@ export default function TeamChatPage() {
       );
       if (res.ok) {
         const data: ChatMessage[] = await res.json();
-        setMessages(data);
+        setMessages((prev) => {
+          const pendingOptimistic = prev.filter(
+            (m) =>
+              m.id.startsWith("temp-") &&
+              !data.some((d) => d.content === m.content && d.user_id === m.user_id)
+          );
+          return [...data, ...pendingOptimistic];
+        });
       }
     } catch (err) {
       console.error("Erro ao buscar mensagens:", err);
@@ -371,18 +386,66 @@ export default function TeamChatPage() {
     }
   };
 
-  // Carrega ao trocar de canal
-  useEffect(() => {
-    fetchMessages(false);
-  }, [teamId, currentChannel]);
-
-  // Polling automático estilo Slack a cada 3.5 segundos
+  // Carrega ao trocar de canal + conecta Supabase Realtime Broadcast (mensagens instantâneas)
   useEffect(() => {
     if (!teamId) return;
+    fetchMessages(false);
+
+    let channelSub: RealtimeChannel | null = null;
+    if (realtimeSupabase) {
+      const channelKey = `team-chat:${teamId}:${currentChannel}`;
+      channelSub = realtimeSupabase
+        .channel(channelKey, {
+          config: { broadcast: { self: false } },
+        })
+        .on("broadcast", { event: "new_message" }, ({ payload }) => {
+          const incoming = payload as ChatMessage;
+          if (!incoming?.id) return;
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === incoming.id)) return prev;
+            return [...prev, incoming];
+          });
+        })
+        .on("broadcast", { event: "replace_message" }, ({ payload }) => {
+          const { tempId, message } = payload as { tempId: string; message: ChatMessage };
+          if (!message?.id) return;
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === tempId)) {
+              return prev.map((m) => (m.id === tempId ? message : m));
+            }
+            if (prev.some((m) => m.id === message.id)) return prev;
+            return [...prev, message];
+          });
+        })
+        .on("broadcast", { event: "edit_message" }, ({ payload }) => {
+          const updated = payload as ChatMessage;
+          if (!updated?.id) return;
+          setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        })
+        .on("broadcast", { event: "delete_message" }, ({ payload }) => {
+          const { id } = payload as { id: string };
+          if (!id) return;
+          setMessages((prev) => prev.filter((m) => m.id !== id));
+        })
+        .subscribe();
+
+      realtimeChannelRef.current = channelSub;
+    }
+
+    // Fallback silencioso a cada 15s caso algum evento WebSocket se perca
     const interval = setInterval(() => {
       fetchMessages(true);
-    }, 3500);
-    return () => clearInterval(interval);
+    }, 15000);
+
+    return () => {
+      clearInterval(interval);
+      if (channelSub && realtimeSupabase) {
+        realtimeSupabase.removeChannel(channelSub);
+        if (realtimeChannelRef.current === channelSub) {
+          realtimeChannelRef.current = null;
+        }
+      }
+    };
   }, [teamId, currentChannel]);
 
   const handleMessagesScroll = () => {
@@ -426,7 +489,7 @@ export default function TeamChatPage() {
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmedText = inputText.trim();
-    if ((!trimmedText && pendingAttachments.length === 0) || sending || uploadingMedia || !teamId) return;
+    if ((!trimmedText && pendingAttachments.length === 0) || uploadingMedia || !teamId) return;
 
     const attachmentMarkers = pendingAttachments.map((att) => {
       const safeLabel = att.name.replace(/[\[\]|()]/g, "_");
@@ -464,6 +527,14 @@ export default function TeamChatPage() {
 
     setMessages((prev) => [...prev, optimisticMessage]);
     setInputText("");
+    textareaRef.current?.focus();
+
+    // Envia imediatamente via Supabase Realtime para os outros membros verem sem delay
+    realtimeChannelRef.current?.send({
+      type: "broadcast",
+      event: "new_message",
+      payload: optimisticMessage,
+    });
 
     try {
       const res = await fetch(`${API_BASE_URL}/api/teams/${teamId}/messages`, {
@@ -489,6 +560,11 @@ export default function TeamChatPage() {
       setMessages((prev) =>
         prev.map((msg) => (msg.id === tempId ? created : msg))
       );
+      realtimeChannelRef.current?.send({
+        type: "broadcast",
+        event: "replace_message",
+        payload: { tempId, message: created },
+      });
     } catch (err: any) {
       toast.error(err.message || "Não foi possível enviar a mensagem.");
       // Remove a otimista em caso de erro
@@ -496,9 +572,6 @@ export default function TeamChatPage() {
       setInputText(cleanContent);
     } finally {
       setSending(false);
-      if (textareaRef.current) {
-        textareaRef.current.focus();
-      }
     }
   };
 
@@ -682,6 +755,11 @@ export default function TeamChatPage() {
         throw new Error(data.detail || "Erro ao editar mensagem.");
       }
       setMessages((prev) => prev.map((m) => (m.id === msgId ? data : m)));
+      realtimeChannelRef.current?.send({
+        type: "broadcast",
+        event: "edit_message",
+        payload: data,
+      });
       setEditingMessageId(null);
       setEditingText("");
       setEditingReplyPrefix("");
