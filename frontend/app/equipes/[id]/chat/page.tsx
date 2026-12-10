@@ -384,10 +384,17 @@ export default function TeamChatPage() {
   // Enviar Mensagem
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const cleanContent = inputText.trim();
-    if (!cleanContent || sending || !teamId) return;
+    const trimmedText = inputText.trim();
+    if ((!trimmedText && pendingAttachments.length === 0) || sending || uploadingMedia || !teamId) return;
+
+    const attachmentMarkers = pendingAttachments.map((att) => {
+      const safeLabel = att.name.replace(/[\[\]|()]/g, "_");
+      return `[media:${att.kind}|${safeLabel}](${att.url})`;
+    });
+    const cleanContent = [trimmedText, ...attachmentMarkers].filter(Boolean).join("\n");
 
     setSending(true);
+    setPendingAttachments([]);
 
     // Otimista: renderização imediata na UI
     const tempId = "temp-" + Date.now();
@@ -537,6 +544,9 @@ export default function TeamChatPage() {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    { url: string; name: string; kind: "image" | "video" | "file" }[]
+  >([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleUploadFiles = async (fileList: FileList | File[]) => {
@@ -554,6 +564,7 @@ export default function TeamChatPage() {
 
     setUploadingMedia(true);
     try {
+      const uploadedItems: { url: string; name: string; kind: "image" | "video" | "file" }[] = [];
       for (const file of files) {
         const formData = new FormData();
         formData.append("file", file);
@@ -568,30 +579,16 @@ export default function TeamChatPage() {
           throw new Error(uploadData.detail || `Erro ao enviar ${file.name}.`);
         }
 
-        const safeLabel = (uploadData.name || file.name).replace(/[\[\]|()]/g, "_");
-        const marker = `[media:${uploadData.kind || "file"}|${safeLabel}](${uploadData.url})`;
-
-        const msgRes = await fetch(`${API_BASE_URL}/api/teams/${teamId}/messages`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            content: marker,
-            channel: activeChannelObj.name,
-            type: "chat",
-          }),
+        const kind: "image" | "video" | "file" =
+          uploadData.kind === "image" || uploadData.kind === "video" ? uploadData.kind : "file";
+        uploadedItems.push({
+          url: uploadData.url,
+          name: uploadData.name || file.name,
+          kind,
         });
-        const msgData = await msgRes.json().catch(() => ({}));
-        if (!msgRes.ok) {
-          throw new Error(msgData.detail || "Erro ao registrar arquivo no chat.");
-        }
-        setMessages((prev) => [...prev, msgData]);
       }
-      toast.success(
-        files.length === 1 ? "Arquivo enviado!" : `${files.length} arquivos enviados!`
-      );
+      setPendingAttachments((prev) => [...prev, ...uploadedItems]);
+      textareaRef.current?.focus();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Erro ao enviar arquivo.");
     } finally {
@@ -1239,6 +1236,47 @@ export default function TeamChatPage() {
 
             {/* Caixa de Texto Multilinha */}
             <div className="p-3 relative">
+              {(pendingAttachments.length > 0 || uploadingMedia) && (
+                <div className="mb-2.5 flex flex-wrap items-center gap-2">
+                  {pendingAttachments.map((att, idx) => (
+                    <div
+                      key={`${att.url}-${idx}`}
+                      className="relative group flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800/90 p-1.5 pr-7"
+                    >
+                      {att.kind === "image" ? (
+                        <img
+                          src={att.url}
+                          alt={att.name}
+                          className="h-12 w-12 rounded-lg object-cover border border-zinc-700 shrink-0"
+                        />
+                      ) : (
+                        <div className="h-10 w-10 rounded-lg bg-zinc-900 border border-zinc-700 flex items-center justify-center text-brand-rock shrink-0">
+                          <FiFileText size={16} />
+                        </div>
+                      )}
+                      <span className="text-xs font-medium text-zinc-200 max-w-[140px] truncate">
+                        {att.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        title="Remover anexo"
+                        className="absolute top-1 right-1 p-0.5 rounded-full bg-zinc-900/90 text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        <FiX size={12} />
+                      </button>
+                    </div>
+                  ))}
+                  {uploadingMedia && (
+                    <div className="flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-800/60 px-3 py-2 text-xs text-zinc-300">
+                      <div className="w-3.5 h-3.5 border-2 border-brand-rock border-t-transparent rounded-full animate-spin" />
+                      <span>Carregando anexo...</span>
+                    </div>
+                  )}
+                </div>
+              )}
               {mentionQuery !== null && mentionCandidates.length > 0 && (
                 <div className="mb-2 rounded-xl border border-zinc-700 bg-[#1e1e24] p-1.5 shadow-xl max-h-44 overflow-y-auto">
                   <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
@@ -1308,7 +1346,7 @@ export default function TeamChatPage() {
 
               <button
                 type="submit"
-                disabled={!inputText.trim() || sending}
+                disabled={(!inputText.trim() && pendingAttachments.length === 0) || sending || uploadingMedia}
                 className="py-2 px-4 rounded-xl bg-gradient-to-r from-brand-blue-deep to-brand-blue hover:opacity-95 active:scale-95 text-white font-bold text-xs tracking-wide shadow-md shadow-brand-blue/20 transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 <IoSend size={13} />
