@@ -531,6 +531,71 @@ export default function TeamChatPage() {
 
   // Identifica se o usuário atual é o Dono da Equipe
   const isOwner = Boolean(currentUserId && team?.owner_id && currentUserId === team.owner_id);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+
+  const teamParticipants = (() => {
+    const list: { id: string; full_name?: string | null; email: string; avatar_url?: string | null }[] = [];
+    if (team?.owner) list.push(team.owner);
+    for (const m of team?.members || []) {
+      if (!list.some((p) => p.id === m.id)) list.push(m);
+    }
+    return list;
+  })();
+
+  const mentionCandidates =
+    mentionQuery === null
+      ? []
+      : teamParticipants.filter((p) => {
+          const label = (p.full_name || p.email).toLowerCase();
+          return label.includes(mentionQuery.toLowerCase());
+        });
+
+  const handleComposerChange = (value: string) => {
+    setInputText(value);
+    const match = value.match(/(?:^|\s)@([^\s@]*)$/);
+    if (match) {
+      setMentionQuery(match[1]);
+    } else {
+      setMentionQuery(null);
+    }
+  };
+
+  const handleSelectMention = (member: { full_name?: string | null; email: string }) => {
+    const mentionName = (member.full_name || member.email.split("@")[0]).trim();
+    setInputText((prev) => prev.replace(/(^|\s)@[^\s@]*$/, `$1@${mentionName} `));
+    setMentionQuery(null);
+    textareaRef.current?.focus();
+  };
+
+  const renderMessageContent = (content: string) => {
+    const knownNames = teamParticipants
+      .flatMap((p) => {
+        const full = (p.full_name || "").trim();
+        const first = full.split(/\s+/)[0] || "";
+        return [full, first].filter(Boolean);
+      })
+      .sort((a, b) => b.length - a.length)
+      .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
+    const pattern =
+      knownNames.length > 0
+        ? new RegExp(`(@(?:${knownNames.join("|")}|[\\wÀ-ÿ.-]+))`, "gi")
+        : /(@[\wÀ-ÿ.-]+)/gi;
+
+    const parts = content.split(pattern);
+    return parts.map((part, idx) =>
+      part.startsWith("@") && part.length > 1 ? (
+        <span
+          key={idx}
+          className="inline-block bg-brand-blue/30 text-brand-rock font-semibold px-1.5 py-0.5 rounded-md border border-brand-rock/30"
+        >
+          {part}
+        </span>
+      ) : (
+        <span key={idx}>{part}</span>
+      )
+    );
+  };
 
 
   const activeChannelObj = channels.find((c) => c.name === currentChannel) || {
@@ -583,16 +648,6 @@ export default function TeamChatPage() {
               <FiArrowLeft size={13} />
               <span>Voltar às equipes</span>
             </Link>
-
-            {team?.is_private ? (
-              <span className="text-[11px] font-semibold text-brand-rock flex items-center gap-1 bg-brand-blue/20 px-2 py-0.5 rounded-full border border-brand-blue/40">
-                <FiLock size={10} /> Privada
-              </span>
-            ) : (
-              <span className="text-[11px] font-semibold text-brand-rock flex items-center gap-1 bg-brand-rock/10 px-2 py-0.5 rounded-full border border-brand-rock/30">
-                <FiGlobe size={10} /> Pública
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-2.5 mt-2">
@@ -691,9 +746,7 @@ export default function TeamChatPage() {
                   <div className="truncate flex-1">
                     <div className="font-semibold text-white flex items-center gap-1 truncate">
                       <span>{team.owner.full_name || team.owner.email}</span>
-                      <FaCrown size={11} className="text-brand-rock shrink-0" title="Tech Lead" />
                     </div>
-                    <span className="text-[10px] text-brand-rock font-semibold">Tech Lead</span>
                   </div>
                 </div>
               )}
@@ -718,9 +771,6 @@ export default function TeamChatPage() {
                       <div className="font-medium text-white truncate">
                         {member.full_name || member.email}
                       </div>
-                      <span className="text-[10px] text-zinc-400">
-                        {member.role || "dev"}
-                      </span>
                     </div>
                   </div>
                 ))}
@@ -885,24 +935,14 @@ export default function TeamChatPage() {
                         {senderName}
                       </span>
 
-                      {isOwner ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-brand-rock/10 text-brand-rock border border-brand-rock/30">
-                          <FaCrown size={9} /> Tech Lead
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-zinc-800 text-zinc-400 border border-zinc-700/60">
-                          {msg.sender?.role || "dev"}
-                        </span>
-                      )}
-
                       <span className="text-[11px] text-zinc-400 ml-auto sm:ml-0">
                         {formatDateLabel(msg.created_at)} às {formatTime(msg.created_at)}
                       </span>
                     </div>
 
-                    {/* Texto da Mensagem com suporte a quebras de linha */}
+                    {/* Texto da Mensagem com suporte a quebras de linha e @menções */}
                     <div className="text-zinc-200 text-sm leading-relaxed whitespace-pre-wrap break-words">
-                      {msg.content}
+                      {renderMessageContent(msg.content)}
                     </div>
 
                     {/* Barra de Reações / Badges de Emojis */}
@@ -1008,14 +1048,38 @@ export default function TeamChatPage() {
             </div>
 
             {/* Caixa de Texto Multilinha */}
-            <div className="p-3">
+            <div className="p-3 relative">
+              {mentionQuery !== null && mentionCandidates.length > 0 && (
+                <div className="mb-2 rounded-xl border border-zinc-700 bg-[#1e1e24] p-1.5 shadow-xl max-h-44 overflow-y-auto">
+                  <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Mencionar membro
+                  </p>
+                  {mentionCandidates.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => handleSelectMention(member)}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-brand-blue/25 text-left text-xs text-zinc-200 transition-colors cursor-pointer"
+                    >
+                      <img
+                        src={member.avatar_url || "/Avatar1.svg"}
+                        alt={member.full_name || member.email}
+                        className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0"
+                      />
+                      <span className="font-semibold text-white truncate">
+                        {member.full_name || member.email}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
               <textarea
                 ref={textareaRef}
                 value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
+                onChange={(e) => handleComposerChange(e.target.value)}
                 onKeyDown={handleKeyDown}
                 rows={2}
-                placeholder={`Conversar em #${activeChannelObj.name}... (Pressione Enter para enviar, Shift+Enter para quebrar linha)`}
+                placeholder={`Conversar em #${activeChannelObj.name}... Use @nome para mencionar (Enter para enviar)`}
                 className="w-full bg-transparent text-sm text-white placeholder-zinc-500 focus:outline-none resize-none leading-relaxed"
               />
             </div>
@@ -1217,15 +1281,6 @@ export default function TeamChatPage() {
                             <span className="text-xs font-semibold text-white truncate">
                               {user.full_name || `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email}
                             </span>
-                            {isOwner ? (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-brand-rock/10 text-brand-rock border border-brand-rock/30 flex items-center gap-0.5 shrink-0">
-                                <FaCrown size={9} /> Tech Lead
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700/50 shrink-0">
-                                {user.role || "dev"}
-                              </span>
-                            )}
                           </div>
                           <p className="text-[11px] text-zinc-400 truncate">
                             {user.email}
@@ -1234,11 +1289,7 @@ export default function TeamChatPage() {
                       </div>
 
                       <div className="shrink-0 flex items-center gap-2">
-                        {isOwner ? (
-                          <span className="text-xs text-brand-rock font-semibold px-2 py-1">
-                            Tech Lead
-                          </span>
-                        ) : isMember ? (
+                        {isOwner || isMember ? (
                           <span className="text-xs font-semibold text-brand-rock bg-brand-rock/10 border border-brand-rock/30 px-2.5 py-1 rounded-lg flex items-center gap-1">
                             <FiCheckCircle size={12} />
                             <span>Na equipe</span>

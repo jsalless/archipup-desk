@@ -804,13 +804,54 @@ async def send_team_message(
         new_msg = await db.teammessage.create(
             data={
                 "content": data.content.strip(),
-                "type": msg_type,
                 "channel": channel_name,
-                "team": {"connect": {"id": team_id}},
-                "user": {"connect": {"id": sender_id}}
+                "teamId": team_id,
+                "userId": sender_id,
             },
             include={"user": True}
         )
+
+        # Detecta menções (@nome) e cria notificações dedicadas
+        try:
+            content_lower = new_msg.content.lower()
+            if "@" in content_lower:
+                team_with_members = await db.team.find_unique(
+                    where={"id": team_id},
+                    include={"owner": True, "members": True},
+                )
+                if team_with_members:
+                    candidates = []
+                    if getattr(team_with_members, "owner", None):
+                        candidates.append(team_with_members.owner)
+                    for m in getattr(team_with_members, "members", []) or []:
+                        if all(c.id != m.id for c in candidates):
+                            candidates.append(m)
+
+                    sender_user = getattr(new_msg, "user", None)
+                    sender_name = (
+                        f"{getattr(sender_user, 'firstName', '') or ''} {getattr(sender_user, 'lastName', '') or ''}".strip()
+                        or getattr(sender_user, "email", None)
+                        or "Alguém"
+                    )
+                    preview = new_msg.content[:120] + ("..." if len(new_msg.content) > 120 else "")
+
+                    for member in candidates:
+                        first = (getattr(member, "firstName", None) or "").strip()
+                        last = (getattr(member, "lastName", None) or "").strip()
+                        full = f"{first} {last}".strip()
+                        tokens = [t.lower() for t in (full, first) if t]
+                        if any(f"@{tok}" in content_lower for tok in tokens):
+                            await db.notification.create(
+                                data={
+                                    "userId": member.id,
+                                    "title": f"Você foi mencionado em #{channel_name}",
+                                    "message": f'{sender_name} mencionou você: "{preview}"',
+                                    "type": "mention",
+                                    "link": f"/equipes/{team_id}/chat",
+                                }
+                            )
+        except Exception as mention_err:
+            logger.warning(f"Falha ao processar menções na equipe {team_id}: {mention_err}")
 
         # Dispara notificações para os demais membros e owner da equipe
         try:
