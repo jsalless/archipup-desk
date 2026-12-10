@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, useId } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -14,6 +14,7 @@ import {
   FiTrash2,
   FiChevronLeft,
   FiChevronRight,
+  FiChevronDown,
   FiFolder,
   FiLayers,
   FiX,
@@ -106,6 +107,269 @@ const COLUMNS: { id: TaskStatus; title: string; color: string; bgBadge: string; 
     borderTop: "border-emerald-500",
   },
 ];
+
+interface PickerOption {
+  value: string;
+  label: string;
+  badgeClass: string;
+  dotClass: string;
+}
+
+const STATUS_OPTIONS: PickerOption[] = COLUMNS.map((column) => ({
+  value: column.id,
+  label: column.title,
+  badgeClass: `${column.bgBadge} ${column.textBadge}`,
+  dotClass: {
+    todo: "bg-brand-blue",
+    in_progress: "bg-amber-400",
+    review: "bg-indigo-400",
+    done: "bg-emerald-500",
+  }[column.id],
+}));
+
+const PRIORITY_OPTIONS: PickerOption[] = [
+  {
+    value: "low",
+    label: "Baixa",
+    badgeClass: "bg-emerald-100 text-emerald-800",
+    dotClass: "bg-emerald-500",
+  },
+  {
+    value: "medium",
+    label: "Média",
+    badgeClass: "bg-amber-100 text-amber-800",
+    dotClass: "bg-amber-400",
+  },
+  {
+    value: "high",
+    label: "Alta",
+    badgeClass: "bg-rose-100 text-rose-800",
+    dotClass: "bg-rose-500",
+  },
+];
+
+function StyledChoicePicker({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: PickerOption[];
+  onChange: (value: string) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const id = useId();
+  const labelId = `${id}-label`;
+  const listboxId = `${id}-options`;
+  const selectedOption = options.find((option) => option.value === value);
+
+  return (
+    <div>
+      <label id={labelId} className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+        {label}
+      </label>
+      <button
+        type="button"
+        aria-labelledby={labelId}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        aria-controls={listboxId}
+        onClick={() => setIsOpen((open) => !open)}
+        className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-blue flex items-center justify-between gap-2"
+      >
+        {selectedOption ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${selectedOption.dotClass}`} />
+            <span className={`truncate rounded-full px-2.5 py-1 text-[11px] font-bold ${selectedOption.badgeClass}`}>
+              {selectedOption.label}
+            </span>
+          </span>
+        ) : (
+          <span className="text-gray-400">Selecione uma opção</span>
+        )}
+        <FiChevronDown
+          size={16}
+          className={`shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+        />
+      </button>
+      {isOpen && (
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label={label}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setIsOpen(false);
+          }}
+          className="mt-1 max-h-40 overflow-y-auto rounded-xl border border-gray-200 bg-white p-1 shadow-lg"
+        >
+          {options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              aria-selected={value === option.value}
+              onClick={() => {
+                onChange(option.value);
+                setIsOpen(false);
+              }}
+              className="w-full rounded-lg px-2.5 py-2 text-left text-xs text-gray-700 hover:bg-brand-blue/5 flex items-center justify-between gap-2"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span className={`h-2 w-2 shrink-0 rounded-full ${option.dotClass}`} />
+                <span className={`truncate rounded-full px-2.5 py-1 text-[11px] font-bold ${option.badgeClass}`}>
+                  {option.label}
+                </span>
+              </span>
+              {value === option.value && <FiCheck size={15} className="shrink-0 text-brand-blue" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AssigneePicker({
+  users,
+  value,
+  onChange,
+  loading,
+}: {
+  users: ProjectUser[];
+  value: string;
+  onChange: (userId: string) => void;
+  loading: boolean;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const listboxId = `assignee-options-${useId()}`;
+  const selectedUser = users.find((user) => user.id === value);
+  const selectedName = selectedUser?.full_name || selectedUser?.email;
+
+  return (
+    <div>
+      <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+        Assign to
+      </label>
+      {loading ? (
+        <div className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-400">
+          Carregando membros da equipe...
+        </div>
+      ) : users.length === 0 ? (
+        <div className="w-full px-3 py-2.5 bg-amber-50/70 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center gap-2">
+          <FiUsers size={14} className="shrink-0" />
+          <span>Nenhum membro associado às equipes deste projeto.</span>
+        </div>
+      ) : (
+        <div>
+          <button
+            type="button"
+            aria-haspopup="listbox"
+            aria-expanded={isOpen}
+            aria-controls={listboxId}
+            aria-label={`Assign to: ${selectedName || "Sem responsável"}`}
+            onClick={() => setIsOpen((open) => !open)}
+            className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-blue flex items-center gap-2.5 text-left"
+          >
+            {selectedUser?.avatar_url ? (
+              <Image
+                src={selectedUser.avatar_url}
+                alt=""
+                width={32}
+                height={32}
+                unoptimized
+                className="w-8 h-8 rounded-full object-cover shrink-0"
+              />
+            ) : (
+              <span className="w-8 h-8 rounded-full bg-gray-200 text-gray-500 flex items-center justify-center shrink-0">
+                <FiUser size={15} />
+              </span>
+            )}
+            <span className="flex-1 min-w-0">
+              <span className="block truncate font-semibold">
+                {selectedName || "Sem responsável atribuído"}
+              </span>
+              {selectedUser?.team_name && (
+                <span className="block truncate text-[10px] text-gray-400">
+                  {selectedUser.team_name}
+                </span>
+              )}
+            </span>
+            <FiChevronDown
+              size={16}
+              className={`shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+            />
+          </button>
+          {isOpen && (
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label="Membros da equipe"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setIsOpen(false);
+              }}
+              className="mt-1 max-h-44 overflow-y-auto rounded-xl border border-gray-200 bg-white p-1 shadow-lg"
+            >
+              <button
+                type="button"
+                role="option"
+                aria-selected={!value}
+                onClick={() => {
+                  onChange("");
+                  setIsOpen(false);
+                }}
+                className="w-full rounded-lg px-2.5 py-2 text-left text-xs text-gray-600 hover:bg-gray-50"
+              >
+                Sem responsável atribuído
+              </button>
+              {users.map((user) => {
+                const name = user.full_name || user.email;
+                return (
+                  <button
+                    key={user.id}
+                    type="button"
+                    role="option"
+                    aria-selected={value === user.id}
+                    onClick={() => {
+                      onChange(user.id);
+                      setIsOpen(false);
+                    }}
+                    className="w-full rounded-lg px-2.5 py-2 text-left text-xs text-gray-700 hover:bg-brand-blue/5 flex items-center gap-2.5"
+                  >
+                    {user.avatar_url ? (
+                      <Image
+                        src={user.avatar_url}
+                        alt=""
+                        width={32}
+                        height={32}
+                        unoptimized
+                        className="w-8 h-8 rounded-full object-cover shrink-0"
+                      />
+                    ) : (
+                      <span className="w-8 h-8 rounded-full bg-gray-200 text-gray-500 flex items-center justify-center shrink-0">
+                        <FiUser size={15} />
+                      </span>
+                    )}
+                    <span className="flex-1 min-w-0">
+                      <span className="block truncate font-semibold">{name}</span>
+                      {user.team_name && (
+                        <span className="block truncate text-[10px] text-gray-400">
+                          {user.team_name}
+                        </span>
+                      )}
+                    </span>
+                    {value === user.id && <FiCheck size={15} className="text-brand-blue" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -281,7 +545,6 @@ export default function ProjectKanbanPage() {
       }
 
       const createdTask: KanbanTask = await res.json();
-      createdTask.status = columnToAssign;
 
       setTasks((prev) => [createdTask, ...prev]);
       const colTitle = COLUMNS.find((c) => c.id === columnToAssign)?.title || "coluna";
@@ -965,21 +1228,12 @@ export default function ProjectKanbanPage() {
 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                        Responsável (Membros do Projeto)
-                      </label>
-                      <select
+                      <AssigneePicker
+                        users={projectUsers}
                         value={editAssigneeId}
-                        onChange={(e) => setEditAssigneeId(e.target.value)}
-                        className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-blue"
-                      >
-                        <option value="">Sem responsável atribuído</option>
-                        {projectUsers.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.full_name || u.email} {u.team_name ? `(${u.team_name})` : ""}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setEditAssigneeId}
+                        loading={loadingUsers}
+                      />
                     </div>
 
                     <div>
@@ -1236,41 +1490,12 @@ export default function ProjectKanbanPage() {
                 </div>
               </div>
 
-              {/* Responsável - Restrito aos Usuários do Projeto */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700">
-                    Responsável (Membros do Projeto)
-                  </label>
-                  <span className="text-[11px] text-gray-400 font-medium">
-                    {projectUsers.length} {projectUsers.length === 1 ? "usuário associado" : "usuários associados"}
-                  </span>
-                </div>
-
-                {loadingUsers ? (
-                  <div className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-400">
-                    Carregando membros do projeto...
-                  </div>
-                ) : projectUsers.length === 0 ? (
-                  <div className="w-full px-3 py-2.5 bg-amber-50/70 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center gap-2">
-                    <FiUsers size={14} className="shrink-0" />
-                    <span>Nenhum membro associado às equipes deste projeto ainda.</span>
-                  </div>
-                ) : (
-                  <select
-                    value={newTaskAssigneeId}
-                    onChange={(e) => setNewTaskAssigneeId(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-blue"
-                  >
-                    <option value="">Sem responsável atribuído</option>
-                    {projectUsers.map((user) => (
-                      <option key={user.id} value={user.id}>
-                        {user.full_name || user.email} {user.team_name ? `• Equipe: ${user.team_name}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
+              <AssigneePicker
+                users={projectUsers}
+                value={newTaskAssigneeId}
+                onChange={setNewTaskAssigneeId}
+                loading={loadingUsers}
+              />
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">

@@ -1,7 +1,10 @@
+import asyncio
 import logging
-from fastapi import APIRouter, HTTPException, status
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List
 from app.database import get_supabase_admin_client, db
+from app.routes.auth import get_current_user, sanitize_user_metadata
 from app.schemas.auth import (
     UserCreateRequest,
     UserUpdateRequest,
@@ -231,7 +234,7 @@ async def update_user(user_id: str, data: UserUpdateRequest):
         auth_attrs["password"] = data.password
 
     current_meta = (auth_user.user_metadata if auth_user else {}) or {}
-    updated_meta = dict(current_meta)
+    updated_meta = sanitize_user_metadata(current_meta)
 
     if data.first_name is not None:
         updated_meta["first_name"] = data.first_name
@@ -247,16 +250,20 @@ async def update_user(user_id: str, data: UserUpdateRequest):
 
     if data.avatar_url is not None:
         # Se for um avatar SVG pré-definido, salva como default_avatar também
-        if data.avatar_url.lower().startswith("/avatar") and data.avatar_url.lower().endswith(".svg"):
+        if data.avatar_url.lower().startswith("data:image/"):
+            updated_meta["avatar_url"] = None
+        elif data.avatar_url.lower().startswith("/avatar") and data.avatar_url.lower().endswith(".svg"):
             updated_meta["default_avatar"] = data.avatar_url
-        updated_meta["avatar_url"] = data.avatar_url
+            updated_meta["avatar_url"] = data.avatar_url
+        else:
+            updated_meta["avatar_url"] = data.avatar_url
     elif data.default_avatar is not None:
         # Se avatar_url não foi passado mas default_avatar mudou e usuário não tem upload personalizado
         curr_avatar = updated_meta.get("avatar_url", "")
         if not curr_avatar or (curr_avatar.lower().startswith("/avatar") and curr_avatar.lower().endswith(".svg")):
             updated_meta["avatar_url"] = data.default_avatar
 
-    if updated_meta:
+    if updated_meta != current_meta:
         auth_attrs["user_metadata"] = updated_meta
 
     if auth_user and auth_attrs:
@@ -310,6 +317,187 @@ async def delete_user(user_id: str):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Erro ao excluir usuário: {str(e)}"
         )
+
+@router.get("/me/activity")
+async def get_current_user_activity(
+    current_user: UserResponse = Depends(get_current_user),
+):
+    """Retorna as mensagens e tarefas recentes das equipes do usuário autenticado."""
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Banco de dados não conectado.",
+        )
+
+    teams = await db.team.find_many(
+        where={
+            "OR": [
+                {"ownerId": current_user.id},
+                {"members": {"some": {"id": current_user.id}}},
+            ]
+        },
+        include={"project": True},
+    )
+    team_ids = [team.id for team in teams]
+    project_ids = list(
+        {
+            team.projectId
+            for team in teams
+            if getattr(team, "projectId", None)
+        }
+    )
+
+    events: list[tuple[datetime, dict]] = []
+
+    if team_ids:
+        messages = await db.teammessage.find_many(
+            where={"teamId": {"in": team_ids}},
+            include={"team": True, "user": True},
+            order={"createdAt": "desc"},
+            take=20,
+        )
+        for message in messages:
+            sender = getattr(message, "user", None)
+            team = getattr(message, "team", None)
+            first_name = getattr(sender, "firstName", "") or ""
+            last_name = getattr(sender, "lastName", "") or ""
+            sender_name = f"{first_name} {last_name}".strip() or "Membro da equipe"
+            occurred_at = message.createdAt
+            events.append(
+                (
+                    occurred_at,
+                    {
+                        "id": f"message-{message.id}",
+                        "kind": "message",
+                        "occurred_at": occurred_at.isoformat(),
+                        "actor_name": sender_name,
+                        "team_name": getattr(team, "name", None),
+                        "content": message.content,
+                        "project_name": None,
+                        "task_title": None,
+                        "status": None,
+                        "action": None,
+                        "href": f"/equipes/{message.teamId}/chat",
+                    },
+                )
+            )
+
+    if project_ids:
+        kanbans = await db.kanbans.find_many(
+            where={"project_id": {"in": project_ids}},
+            include={"projects": True},
+        )
+        kanban_projects = {
+            kanban.id: {
+                "project_id": kanban.project_id,
+                "project_name": getattr(
+                    getattr(kanban, "projects", None),
+                    "name",
+                    None,
+                ),
+            }
+            for kanban in kanbans
+        }
+        kanban_ids = list(kanban_projects)
+        if kanban_ids:
+            tasks = await db.task.find_many(
+                where={"kanban_id": {"in": kanban_ids}},
+                order={"updatedAt": "desc"},
+                take=20,
+            )
+            for task in tasks:
+                occurred_at = task.updatedAt or task.createdAt
+                action = (
+                    "updated"
+                    if task.updatedAt > task.createdAt
+                    else "created"
+                )
+                kanban_project = kanban_projects.get(task.kanban_id, {})
+                events.append(
+                    (
+                        occurred_at,
+                        {
+                            "id": f"task-{task.id}",
+                            "kind": "task",
+                            "occurred_at": occurred_at.isoformat(),
+                            "actor_name": None,
+                            "team_name": None,
+                            "content": None,
+                            "project_name": kanban_project.get("project_name"),
+                            "task_title": task.title,
+                            "status": task.status,
+                            "action": action,
+                            "href": (
+                                f"/projetos/{kanban_project['project_id']}"
+                                if kanban_project.get("project_id")
+                                else "/projetos"
+                            ),
+                        },
+                    )
+                )
+
+    events.sort(key=lambda event: event[0], reverse=True)
+    return {"activities": [activity for _, activity in events[:8]]}
+
+@router.get("/me/dashboard")
+async def get_current_user_dashboard(
+    current_user: UserResponse = Depends(get_current_user),
+):
+    """Calcula indicadores reais dos projetos e equipes do usuário autenticado."""
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Banco de dados não conectado.",
+        )
+
+    teams = await db.team.find_many(
+        where={
+            "OR": [
+                {"ownerId": current_user.id},
+                {"members": {"some": {"id": current_user.id}}},
+            ]
+        },
+    )
+    project_ids = list(
+        {team.projectId for team in teams if getattr(team, "projectId", None)}
+    )
+
+    kanban_ids = []
+    if project_ids:
+        kanbans = await db.kanbans.find_many(
+            where={"project_id": {"in": project_ids}},
+        )
+        kanban_ids = [kanban.id for kanban in kanbans]
+
+    task_count = 0
+    completed_task_count = 0
+    in_progress_task_count = 0
+    if kanban_ids:
+        task_filter = {"kanban_id": {"in": kanban_ids}}
+        (
+            task_count,
+            completed_task_count,
+            in_progress_task_count,
+        ) = await asyncio.gather(
+            db.task.count(where=task_filter),
+            db.task.count(where={**task_filter, "status": "done"}),
+            db.task.count(where={**task_filter, "status": "in_progress"}),
+        )
+
+    completion_rate = (
+        round(completed_task_count / task_count * 100, 1)
+        if task_count
+        else None
+    )
+
+    return {
+        "project_count": len(project_ids),
+        "team_count": len(teams),
+        "task_count": task_count,
+        "completed_task_count": completed_task_count,
+        "in_progress_task_count": in_progress_task_count,
+        "completion_rate": completion_rate,
+    }
 
 @router.get("/{user_id}/tasks")
 async def get_user_tasks(user_id: str):

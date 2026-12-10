@@ -178,7 +178,7 @@ O dashboard `/operacional` consulta DAU (jogadores ativos por dia) e receita di�
    ROBLOX_PROJECT_UNIVERSES_JSON='{"Bonk a Critter":"10780238373"}'
    ```
 
-   A chave Roblox é secreta: não a coloque no frontend nem a envie pelo chat. O mapa aceita o ID do projeto Partner ou o nome exato do projeto como chave; nomes precisam ser únicos. O dashboard permite filtrar por projeto e período.
+   A chave Roblox é secreta: não a coloque no frontend nem a envie pelo chat. O mapa aceita o ID do projeto Partner ou o nome exato do projeto como chave; nomes precisam ser únicos. O dashboard permite comparar até quatro projetos simultaneamente no mesmo período. O DAU é exibido separadamente por jogo, sem somar jogadores entre experiências.
 
 6. *(Opcional)* Popule o banco com dados de teste ricos para Power BI / Analytics:
    ```bash

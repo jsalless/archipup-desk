@@ -1,4 +1,5 @@
 import unittest
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -52,7 +53,7 @@ class OperationalAnalyticsTests(unittest.TestCase):
             response = self.client.get(
                 "/api/operacional/metrics",
                 params={
-                    "project_id": "project-id",
+                    "project_ids": ["project-id"],
                     "start_date": "2026-12-01",
                     "end_date": "2026-12-02",
                 },
@@ -66,7 +67,7 @@ class OperationalAnalyticsTests(unittest.TestCase):
         response = self.client.get(
             "/api/operacional/metrics",
             params={
-                "project_id": "project-id",
+                "project_ids": ["project-id"],
                 "start_date": "2026-12-01",
                 "end_date": "2026-12-02",
             },
@@ -74,18 +75,57 @@ class OperationalAnalyticsTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 401)
 
+    def test_rejects_more_than_four_projects(self):
+        today = date.today()
+        database = SimpleNamespace(project=SimpleNamespace(find_unique=AsyncMock()))
+        with (
+            patch.object(operational, "db", database),
+            patch.object(operational, "ROBLOX_API_KEY", "test-api-key"),
+            patch.object(
+                operational,
+                "_validate_supabase_token",
+                new=AsyncMock(),
+            ),
+        ):
+            response = self.client.get(
+                "/api/operacional/metrics",
+                params={
+                    "project_ids": ["one", "two", "three", "four", "five"],
+                    "start_date": (today - timedelta(days=2)).isoformat(),
+                    "end_date": (today - timedelta(days=1)).isoformat(),
+                },
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("no máximo 4", response.json()["detail"])
+        database.project.find_unique.assert_not_awaited()
+
     def test_returns_daily_revenue_and_active_players(self):
-        project = SimpleNamespace(id="project-id", name="Bonk a Critter")
+        projects = {
+            "project-id": SimpleNamespace(id="project-id", name="Bonk a Critter"),
+            "other-id": SimpleNamespace(id="other-id", name="Other game"),
+        }
+
+        async def find_project(where):
+            return projects.get(where["id"])
+
         database = SimpleNamespace(
             project=SimpleNamespace(
-                find_unique=AsyncMock(return_value=project),
+                find_unique=AsyncMock(side_effect=find_project),
             )
         )
 
-        async def query_metric(_client, _universe_id, metric, _start_date, _end_date):
+        async def query_metric(
+            _client, universe_id, metric, _start_date, _end_date
+        ):
+            if universe_id == "10780238373":
+                if metric == "DailyRevenue":
+                    return {"2026-12-01": 25.0, "2026-12-02": 35.0}
+                return {"2026-12-01": 100.0, "2026-12-02": 120.0}
             if metric == "DailyRevenue":
-                return {"2026-12-01": 25.0, "2026-12-02": 35.0}
-            return {"2026-12-01": 100.0, "2026-12-02": 120.0}
+                return {"2026-12-01": 70.0, "2026-12-02": 90.0}
+            return {"2026-12-01": 250.0, "2026-12-02": 300.0}
 
         with (
             patch.object(operational, "db", database),
@@ -93,7 +133,7 @@ class OperationalAnalyticsTests(unittest.TestCase):
             patch.object(
                 operational,
                 "ROBLOX_PROJECT_UNIVERSES_JSON",
-                '{"Bonk a Critter":"10780238373"}',
+                '{"Bonk a Critter":"10780238373","Other game":"123456789"}',
             ),
             patch.object(
                 operational,
@@ -109,7 +149,7 @@ class OperationalAnalyticsTests(unittest.TestCase):
             response = self.client.get(
                 "/api/operacional/metrics",
                 params={
-                    "project_id": "project-id",
+                    "project_ids": ["project-id", "other-id"],
                     "start_date": "2026-12-01",
                     "end_date": "2026-12-02",
                 },
@@ -117,12 +157,23 @@ class OperationalAnalyticsTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["summary"]["revenue_robux_total"], 60.0)
+        project_metrics = response.json()["projects"]
         self.assertEqual(
-            response.json()["summary"]["average_daily_active_users"],
-            110.0,
+            [item["project"]["id"] for item in project_metrics],
+            ["project-id", "other-id"],
         )
-        self.assertEqual(len(response.json()["series"]), 2)
+        self.assertEqual(
+            [item["summary"]["revenue_robux_total"] for item in project_metrics],
+            [60.0, 160.0],
+        )
+        self.assertEqual(
+            [
+                item["summary"]["average_daily_active_users"]
+                for item in project_metrics
+            ],
+            [110.0, 275.0],
+        )
+        self.assertEqual([len(item["series"]) for item in project_metrics], [2, 2])
 
 
 if __name__ == "__main__":

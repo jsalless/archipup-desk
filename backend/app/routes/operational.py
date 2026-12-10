@@ -233,7 +233,7 @@ async def _query_roblox_metric(
 
 @router.get("/metrics")
 async def get_operational_metrics(
-    project_id: str = Query(..., min_length=1),
+    project_ids: list[str] = Query(...),
     start_date: date = Query(...),
     end_date: date = Query(...),
     token: str = Depends(get_current_token),
@@ -268,30 +268,109 @@ async def get_operational_metrics(
             detail="Banco de dados não conectado.",
         )
 
-    project = await db.project.find_unique(where={"id": project_id})
-    if not project:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Projeto não encontrado.")
+    if len(project_ids) > 4:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Selecione no máximo 4 projetos para comparar.",
+        )
+    if any(not project_id.strip() for project_id in project_ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A lista de projetos contém um ID vazio.",
+        )
+    if len(set(project_ids)) != len(project_ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A lista de projetos não pode conter duplicatas.",
+        )
+
+    projects = []
+    for project_id in project_ids:
+        project = await db.project.find_unique(where={"id": project_id})
+        if not project:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Projeto não encontrado: {project_id}.",
+            )
+        projects.append(project)
 
     project_universes = _parse_project_universe_map(ROBLOX_PROJECT_UNIVERSES_JSON)
-    universe_id = project_universes.get(str(project.id)) or project_universes.get(project.name)
-    if not universe_id:
+    project_universe_pairs = [
+        (
+            project,
+            project_universes.get(str(project.id))
+            or project_universes.get(project.name),
+        )
+        for project in projects
+    ]
+    unlinked_projects = [
+        project.name
+        for project, universe_id in project_universe_pairs
+        if not universe_id
+    ]
+    if unlinked_projects:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=(
-                f'O projeto "{project.name}" ainda não está vinculado a um jogo Roblox. '
-                "Configure seu Universe ID em ROBLOX_PROJECT_UNIVERSES_JSON no backend."
+                f'Os projetos {", ".join(f"{name!r}" for name in unlinked_projects)} '
+                "ainda não estão vinculados a jogos Roblox. Configure seus Universe IDs "
+                "em ROBLOX_PROJECT_UNIVERSES_JSON no backend."
             ),
         )
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
-            revenue_points, active_players_points = await asyncio.gather(
-                _query_roblox_metric(
-                    client, universe_id, "DailyRevenue", start_date, end_date
-                ),
-                _query_roblox_metric(
-                    client, universe_id, "DailyActiveUsers", start_date, end_date
-                ),
+            async def load_project_metrics(project, universe_id):
+                revenue_points, active_players_points = await asyncio.gather(
+                    _query_roblox_metric(
+                        client, universe_id, "DailyRevenue", start_date, end_date
+                    ),
+                    _query_roblox_metric(
+                        client, universe_id, "DailyActiveUsers", start_date, end_date
+                    ),
+                )
+
+                revenue_values = [
+                    value
+                    for day, value in revenue_points.items()
+                    if start_date.isoformat() <= day <= end_date.isoformat()
+                ]
+                active_players_values = [
+                    value
+                    for day, value in active_players_points.items()
+                    if start_date.isoformat() <= day <= end_date.isoformat()
+                ]
+                series = []
+                for offset in range((end_date - start_date).days + 1):
+                    day = (start_date + timedelta(days=offset)).isoformat()
+                    series.append(
+                        {
+                            "date": day,
+                            "revenue_robux": revenue_points.get(day),
+                            "daily_active_users": active_players_points.get(day),
+                        }
+                    )
+
+                return {
+                    "project": {"id": project.id, "name": project.name},
+                    "summary": {
+                        "revenue_robux_total": (
+                            sum(revenue_values) if revenue_values else None
+                        ),
+                        "average_daily_active_users": (
+                            sum(active_players_values) / len(active_players_values)
+                            if active_players_values
+                            else None
+                        ),
+                    },
+                    "series": series,
+                }
+
+            project_metrics = await asyncio.gather(
+                *(
+                    load_project_metrics(project, universe_id)
+                    for project, universe_id in project_universe_pairs
+                )
             )
     except httpx.RequestError as error:
         logger.error("Could not reach Roblox Analytics API: %s", type(error).__name__)
@@ -300,36 +379,4 @@ async def get_operational_metrics(
             detail="Não foi possível conectar à API de Analytics do Roblox.",
         ) from error
 
-    revenue_values = [
-        value
-        for day, value in revenue_points.items()
-        if start_date.isoformat() <= day <= end_date.isoformat()
-    ]
-    active_players_values = [
-        value
-        for day, value in active_players_points.items()
-        if start_date.isoformat() <= day <= end_date.isoformat()
-    ]
-    series = []
-    for offset in range((end_date - start_date).days + 1):
-        day = (start_date + timedelta(days=offset)).isoformat()
-        series.append(
-            {
-                "date": day,
-                "revenue_robux": revenue_points.get(day),
-                "daily_active_users": active_players_points.get(day),
-            }
-        )
-
-    return {
-        "project": {"id": project.id, "name": project.name},
-        "summary": {
-            "revenue_robux_total": sum(revenue_values) if revenue_values else None,
-            "average_daily_active_users": (
-                sum(active_players_values) / len(active_players_values)
-                if active_players_values
-                else None
-            ),
-        },
-        "series": series,
-    }
+    return {"projects": project_metrics}

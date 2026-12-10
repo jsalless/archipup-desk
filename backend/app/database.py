@@ -30,6 +30,24 @@ def get_supabase_client(fresh: bool = False) -> Client:
             _supabase_client.auth._network_retries = 2
     return _supabase_client
 
+def create_supabase_auth_client() -> Client:
+    """Cria um cliente Auth isolado, sem sessão ou cookies reutilizados."""
+    key = SUPABASE_PUBLISHABLE_KEY or SUPABASE_SECRET_KEY
+    if not SUPABASE_URL or not key:
+        raise ValueError("SUPABASE_URL ou chaves não configuradas.")
+    client = create_client(
+        SUPABASE_URL,
+        key,
+        options=ClientOptions(
+            auto_refresh_token=False,
+            persist_session=False,
+            httpx_client=_create_httpx_transport(),
+        ),
+    )
+    if hasattr(client, "auth"):
+        client.auth._network_retries = 2
+    return client
+
 def get_supabase_admin_client(fresh: bool = False) -> Client:
     """Retorna o cliente Supabase administrativo com service_role/secret key."""
     global _supabase_admin_client

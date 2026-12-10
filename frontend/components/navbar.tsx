@@ -5,8 +5,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { TiHome } from "react-icons/ti";
 import { FaFolderOpen } from "react-icons/fa";
+import { FaChartSimple } from "react-icons/fa6";
 import { BsFillPeopleFill } from "react-icons/bs";
-import { FiActivity, FiLogOut } from "react-icons/fi";
+import { FiLogOut } from "react-icons/fi";
 import { toast } from "react-toastify";
 import Image from "next/image";
 
@@ -118,7 +119,7 @@ export function Navbar() {
               : "text-zinc-300 hover:text-white hover:bg-zinc-800"
           }`}
         >
-          <FiActivity size={20} />
+          <FaChartSimple size={20} />
           <span>Operacional</span>
         </Link>
       </div>

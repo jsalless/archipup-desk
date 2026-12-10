@@ -68,6 +68,10 @@ export default function LoginPage() {
             }
 
             if (data.access_token) {
+                localStorage.removeItem("partner_token");
+                localStorage.removeItem("partner_user");
+                sessionStorage.removeItem("partner_token");
+                sessionStorage.removeItem("partner_user");
                 if (rememberMe) {
                     localStorage.setItem("partner_token", data.access_token);
                     localStorage.setItem("partner_user", JSON.stringify(data.user));

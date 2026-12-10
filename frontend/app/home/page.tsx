@@ -2,9 +2,13 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { IoMdNotificationsOutline } from "react-icons/io";
-import { FiCalendar, FiLayers, FiFolder, FiArrowRight, FiTrendingUp, FiDollarSign, FiUsers, FiTarget, FiActivity, FiArrowUpRight } from "react-icons/fi";
+import { FiCalendar, FiLayers, FiFolder, FiArrowRight, FiTrendingUp, FiActivity, FiArrowUpRight } from "react-icons/fi";
 import Link from "next/link";
 import { NotificationsModal } from "@/components/notificationsModal";
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const ACTIVITY_REQUEST_TIMEOUT_MS = 15_000;
+const DASHBOARD_REQUEST_TIMEOUT_MS = 15_000;
 
 interface TaskItem {
     id: string;
@@ -19,6 +23,29 @@ interface TaskItem {
     assignee_id?: string | null;
 }
 
+interface TeamActivity {
+    id: string;
+    kind: "message" | "task";
+    occurred_at: string;
+    actor_name: string | null;
+    team_name: string | null;
+    content: string | null;
+    project_name: string | null;
+    task_title: string | null;
+    status: string | null;
+    action: "created" | "updated" | null;
+    href: string;
+}
+
+interface DashboardMetrics {
+    project_count: number;
+    team_count: number;
+    task_count: number;
+    completed_task_count: number;
+    in_progress_task_count: number;
+    completion_rate: number | null;
+}
+
 const MONTH_NAMES = [
     "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
     "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
@@ -27,27 +54,46 @@ const MONTH_NAMES = [
 const WEEKDAYS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const WEEKDAYS_SHORT = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"];
 
+const getAuthHeader = (): Record<string, string> => {
+    if (typeof window === "undefined") return {};
+    const token =
+        localStorage.getItem("partner_token") || sessionStorage.getItem("partner_token");
+    return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
+function formatActivityTime(value: string): string {
+    const date = new Date(value);
+    const elapsed = Date.now() - date.getTime();
+    if (!Number.isFinite(elapsed)) return "Data indisponível";
+    if (elapsed < 60_000) return "Agora mesmo";
+    if (elapsed < 3_600_000) return `Há ${Math.floor(elapsed / 60_000)} min`;
+    if (elapsed < 86_400_000) return `Há ${Math.floor(elapsed / 3_600_000)} h`;
+    if (elapsed < 604_800_000) return `Há ${Math.floor(elapsed / 86_400_000)} dias`;
+    return date.toLocaleDateString("pt-BR", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+    });
+}
+
 export default function Home() {
     const [userName, setUserName] = useState("Johnn");
     const [userId, setUserId] = useState<string>("");
     const [avatarUrl, setAvatarUrl] = useState("/Avatar1.svg");
     const [unreadCount, setUnreadCount] = useState(0);
     const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+    const [recentActivities, setRecentActivities] = useState<TeamActivity[]>([]);
+    const [loadingActivities, setLoadingActivities] = useState(true);
+    const [activitiesError, setActivitiesError] = useState<string | null>(null);
+    const [dashboardMetrics, setDashboardMetrics] = useState<DashboardMetrics | null>(null);
+    const [loadingDashboardMetrics, setLoadingDashboardMetrics] = useState(true);
+    const [dashboardMetricsError, setDashboardMetricsError] = useState<string | null>(null);
 
     // Estado do Calendário e Tarefas
     const [currentDate, setCurrentDate] = useState(new Date());
     const [tasks, setTasks] = useState<TaskItem[]>([]);
     const [loadingTasks, setLoadingTasks] = useState(false);
     const [selectedDay, setSelectedDay] = useState<number | null>(null);
-
-    const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-    const getAuthHeader = (): Record<string, string> => {
-        if (typeof window === "undefined") return {};
-        const token =
-            localStorage.getItem("partner_token") || sessionStorage.getItem("partner_token");
-        return token ? { Authorization: `Bearer ${token}` } : {};
-    };
 
     const fetchUnreadCount = async (uid: string) => {
         try {
@@ -122,6 +168,107 @@ export default function Home() {
         }, 15000);
         return () => clearInterval(interval);
     }, [userId]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => {
+            controller.abort();
+            setActivitiesError("O servidor demorou para responder. Tente novamente.");
+            setLoadingActivities(false);
+        }, ACTIVITY_REQUEST_TIMEOUT_MS);
+
+        async function fetchRecentActivities() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/api/users/me/activity`, {
+                    headers: getAuthHeader(),
+                    signal: controller.signal,
+                });
+                const data: { activities?: TeamActivity[]; detail?: string } | null =
+                    await response.json().catch(() => null);
+                if (!response.ok) {
+                    throw new Error(
+                        data?.detail ||
+                            `Não foi possível carregar as atividades recentes (HTTP ${response.status}).`
+                    );
+                }
+                if (!data || !Array.isArray(data.activities)) {
+                    throw new Error("A resposta de atividades veio em um formato inválido.");
+                }
+                setRecentActivities(data.activities);
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                setActivitiesError(
+                    error instanceof Error
+                        ? error.message
+                        : "Não foi possível carregar as atividades recentes."
+                );
+            } finally {
+                window.clearTimeout(timeoutId);
+                if (!controller.signal.aborted) setLoadingActivities(false);
+            }
+        }
+
+        void fetchRecentActivities();
+        return () => {
+            window.clearTimeout(timeoutId);
+            controller.abort();
+        };
+    }, []);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => {
+            controller.abort();
+            setDashboardMetricsError("O servidor demorou para responder. Tente novamente.");
+            setLoadingDashboardMetrics(false);
+        }, DASHBOARD_REQUEST_TIMEOUT_MS);
+
+        async function fetchDashboardMetrics() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/api/users/me/dashboard`, {
+                    headers: getAuthHeader(),
+                    signal: controller.signal,
+                });
+                const data: (DashboardMetrics & { detail?: string }) | null =
+                    await response.json().catch(() => null);
+                if (!response.ok) {
+                    throw new Error(
+                        data?.detail ||
+                            `Não foi possível carregar os indicadores (HTTP ${response.status}).`
+                    );
+                }
+                if (
+                    !data ||
+                    !Number.isFinite(data.project_count) ||
+                    !Number.isFinite(data.team_count) ||
+                    !Number.isFinite(data.task_count) ||
+                    !Number.isFinite(data.completed_task_count) ||
+                    !Number.isFinite(data.in_progress_task_count) ||
+                    (data.completion_rate !== null &&
+                        !Number.isFinite(data.completion_rate))
+                ) {
+                    throw new Error("Os indicadores retornaram em um formato inválido.");
+                }
+                setDashboardMetrics(data);
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                setDashboardMetricsError(
+                    error instanceof Error
+                        ? error.message
+                        : "Não foi possível carregar os indicadores."
+                );
+            } finally {
+                window.clearTimeout(timeoutId);
+                if (!controller.signal.aborted) setLoadingDashboardMetrics(false);
+            }
+        }
+
+        void fetchDashboardMetrics();
+        return () => {
+            window.clearTimeout(timeoutId);
+            controller.abort();
+        };
+    }, []);
 
     // Navegação de Mês
     const handlePrevMonth = () => {
@@ -456,160 +603,85 @@ export default function Home() {
 
             </div>
 
-            {/* Quick Corporate KPIs Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-10">
-                {/* KPI 1 */}
-                <div className="bg-white rounded-2xl p-5 border border-zinc-200/80 shadow-sm flex items-center justify-between hover:shadow-md transition-shadow">
-                    <div>
-                        <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block mb-1">Projetos Ativos</span>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-2xl font-black text-zinc-900">6</span>
-                            <span className="text-xs font-bold text-brand-blue">100% no prazo</span>
-                        </div>
-                        <span className="text-[11px] text-zinc-400 mt-0.5 block">5 squads em operação</span>
-                    </div>
-                    <div className="w-12 h-12 rounded-2xl bg-brand-blue/5 text-brand-blue flex items-center justify-center shrink-0">
-                        <FiFolder size={22} />
-                    </div>
-                </div>
-
-                {/* KPI 2 */}
-                <div className="bg-white rounded-2xl p-5 border border-zinc-200/80 shadow-sm flex items-center justify-between hover:shadow-md transition-shadow">
-                    <div>
-                        <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block mb-1">Tarefas na Sprint</span>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-2xl font-black text-zinc-900">84</span>
-                            <span className="text-xs font-bold text-brand-blue">52 concluídas</span>
-                        </div>
-                        <span className="text-[11px] text-zinc-400 mt-0.5 block">18 em progresso ativo</span>
-                    </div>
-                    <div className="w-12 h-12 rounded-2xl bg-brand-blue/5 text-brand-blue flex items-center justify-center shrink-0">
-                        <FiLayers size={22} />
-                    </div>
-                </div>
-
-                {/* KPI 3 */}
-                <div className="bg-white rounded-2xl p-5 border border-zinc-200/80 shadow-sm flex items-center justify-between hover:shadow-md transition-shadow">
-                    <div>
-                        <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block mb-1">Taxa de Entrega</span>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-2xl font-black text-zinc-900">94.2%</span>
-                            <span className="text-xs font-bold text-brand-blue">+6.4%</span>
-                        </div>
-                        <span className="text-[11px] text-zinc-400 mt-0.5 block">SLA de sprint mantido</span>
-                    </div>
-                    <div className="w-12 h-12 rounded-2xl bg-brand-rock/15 text-brand-blue flex items-center justify-center shrink-0">
-                        <FiTrendingUp size={22} />
-                    </div>
-                </div>
-
-                {/* KPI 4 */}
-                <div className="bg-white rounded-2xl p-5 border border-zinc-200/80 shadow-sm flex items-center justify-between hover:shadow-md transition-shadow">
-                    <div>
-                        <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block mb-1">Colaboradores</span>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-2xl font-black text-zinc-900">14</span>
-                            <span className="text-xs font-bold text-brand-blue">98% ativos</span>
-                        </div>
-                        <span className="text-[11px] text-zinc-400 mt-0.5 block">Engajamento semanal</span>
-                    </div>
-                    <div className="w-12 h-12 rounded-2xl bg-brand-rock/15 text-brand-blue flex items-center justify-center shrink-0">
-                        <FiUsers size={22} />
-                    </div>
-                </div>
-            </div>
-
-            {/* Meta de Faturamento da Empresa */}
-            <div className="grid grid-cols-1 gap-8 mt-8">
-                <div className="bg-white rounded-2xl p-7 border border-zinc-200/80 shadow-sm flex flex-col justify-between relative overflow-hidden">
-                    <div>
-                        {/* Header */}
-                        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-                            <div className="flex items-center space-x-3.5">
-                                <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-brand-blue to-brand-rock text-white flex items-center justify-center shadow-md shrink-0">
-                                    <FiDollarSign size={24} />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-bold text-zinc-900 tracking-tight">Meta de Faturamento da Empresa</h3>
-                                    <p className="text-xs text-zinc-500 font-medium">Performance Financeira do Q3 • Setembro 2026</p>
-                                </div>
+            <section className="mt-10" aria-label="Indicadores reais dos seus projetos">
+                {loadingDashboardMetrics ? (
+                    <p className="rounded-xl bg-white px-4 py-8 text-center text-sm text-zinc-500 shadow-sm">
+                        Carregando indicadores dos projetos...
+                    </p>
+                ) : dashboardMetricsError ? (
+                    <p
+                        role="alert"
+                        className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                    >
+                        Não foi possível carregar os indicadores: {dashboardMetricsError}
+                    </p>
+                ) : dashboardMetrics ? (
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                        <div className="flex items-center justify-between rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm transition-shadow hover:shadow-md">
+                            <div>
+                                <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                    Projetos vinculados
+                                </span>
+                                <span className="text-2xl font-black text-zinc-900">
+                                    {dashboardMetrics.project_count.toLocaleString("pt-BR")}
+                                </span>
+                                <span className="mt-0.5 block text-[11px] text-zinc-400">
+                                    {dashboardMetrics.team_count} equipes relacionadas
+                                </span>
                             </div>
-
-                            <div className="inline-flex items-center gap-1.5 bg-brand-rock/15 text-brand-blue border border-brand-rock/30 font-bold text-xs px-3 py-1.5 rounded-full">
-                                <FiTrendingUp size={14} />
-                                <span>+18.4% vs mês anterior</span>
+                            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-blue/5 text-brand-blue">
+                                <FiFolder size={22} />
                             </div>
                         </div>
 
-                        {/* Values Display */}
-                        <div className="bg-zinc-50 rounded-2xl p-5 border border-zinc-200/60 mb-6">
-                            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
-                                <div>
-                                    <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Faturamento Realizado</span>
-                                    <div className="flex items-baseline gap-2">
-                                        <span className="text-3xl md:text-4xl font-black text-zinc-900 tracking-tight">R$ 418.650,00</span>
-                                    </div>
-                                </div>
-                                <div className="text-right">
-                                    <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Meta Mensal</span>
-                                    <span className="text-lg font-bold text-zinc-700">R$ 500.000,00</span>
-                                </div>
-                            </div>
-
-                            {/* Progress Bar */}
-                            <div className="mt-4">
-                                <div className="flex justify-between items-center text-xs font-bold mb-1.5">
-                                    <span className="text-brand-blue flex items-center gap-1">
-                                        <FiTarget size={13} />
-                                        <span>83,7% da meta alcançada</span>
+                        <div className="flex items-center justify-between rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm transition-shadow hover:shadow-md">
+                            <div>
+                                <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                    Tarefas nos projetos
+                                </span>
+                                <div className="flex items-baseline gap-2">
+                                    <span className="text-2xl font-black text-zinc-900">
+                                        {dashboardMetrics.task_count.toLocaleString("pt-BR")}
                                     </span>
-                                    <span className="text-zinc-500">Faltam R$ 81.350,00</span>
+                                    <span className="text-xs font-bold text-brand-blue">
+                                        {dashboardMetrics.completed_task_count.toLocaleString("pt-BR")} concluídas
+                                    </span>
                                 </div>
-                                <div className="w-full h-4 bg-zinc-200 rounded-full overflow-hidden p-0.5 border border-zinc-300/60 shadow-inner">
-                                    <div
-                                        className="h-full rounded-full bg-gradient-to-r from-brand-blue via-brand-blue to-brand-rock shadow-sm transition-all duration-1000"
-                                        style={{ width: "83.7%" }}
-                                    />
-                                </div>
+                                <span className="mt-0.5 block text-[11px] text-zinc-400">
+                                    {dashboardMetrics.in_progress_task_count.toLocaleString("pt-BR")} em andamento
+                                </span>
+                            </div>
+                            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-blue/5 text-brand-blue">
+                                <FiLayers size={22} />
                             </div>
                         </div>
 
-                        {/* Mini Supporting Metrics Grid */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                            <div className="bg-zinc-50 border border-zinc-200/60 rounded-xl p-3.5">
-                                <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wide block mb-1">Ticket Médio</span>
-                                <span className="text-lg font-bold text-zinc-900 block">R$ 14.950,00</span>
-                                <span className="text-[10px] font-semibold text-brand-blue mt-0.5 block">+5.2% este mês</span>
+                        <div className="flex items-center justify-between rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm transition-shadow hover:shadow-md">
+                            <div>
+                                <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                    Conclusão das tarefas
+                                </span>
+                                <span className="text-2xl font-black text-zinc-900">
+                                    {dashboardMetrics.completion_rate === null
+                                        ? "—"
+                                        : `${dashboardMetrics.completion_rate.toLocaleString("pt-BR", {
+                                            maximumFractionDigits: 1,
+                                        })}%`}
+                                </span>
+                                <span className="mt-0.5 block text-[11px] text-zinc-400">
+                                    {dashboardMetrics.task_count === 0
+                                        ? "Nenhuma tarefa cadastrada"
+                                        : `${dashboardMetrics.completed_task_count} de ${dashboardMetrics.task_count} concluídas`}
+                                </span>
                             </div>
-
-                            <div className="bg-zinc-50 border border-zinc-200/60 rounded-xl p-3.5">
-                                <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wide block mb-1">Contratos Ativos</span>
-                                <span className="text-lg font-bold text-zinc-900 block">28 Clientes</span>
-                                <span className="text-[10px] font-semibold text-zinc-500 mt-0.5 block">100% retenção no Q3</span>
-                            </div>
-
-                            <div className="bg-zinc-50 border border-zinc-200/60 rounded-xl p-3.5">
-                                <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wide block mb-1">Projeção de Fechamento</span>
-                                <span className="text-lg font-bold text-brand-blue-deep block">R$ 520.000,00</span>
-                                <span className="text-[10px] font-semibold text-brand-blue mt-0.5 block">104% (Superavit previsto)</span>
+                            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-rock/15 text-brand-blue">
+                                <FiTrendingUp size={22} />
                             </div>
                         </div>
-                    </div>
 
-                    {/* Footer link to BI */}
-                    <div className="mt-6 pt-4 border-t border-zinc-100 flex items-center justify-between">
-                        <span className="text-xs text-zinc-500">Dados integrados em tempo real com o pipeline do Power BI</span>
-                        <Link
-                            href="/projetos"
-                            className="text-xs font-bold text-brand-blue hover:underline flex items-center gap-1.5"
-                        >
-                            <span>Ver Relatórios Analíticos</span>
-                            <FiArrowRight size={13} />
-                        </Link>
                     </div>
-                </div>
-
-            </div>
+                ) : null}
+            </section>
 
             {/* Atividades Recentes do Time */}
             <div className="bg-white rounded-2xl p-7 border border-zinc-200/80 shadow-sm mt-8">
@@ -620,7 +692,7 @@ export default function Home() {
                         </div>
                         <div>
                             <h3 className="font-bold text-zinc-900 text-base">Atividades Recentes do Time</h3>
-                            <p className="text-xs text-zinc-500">Últimas movimentações em projetos, kanbans e squads</p>
+                            <p className="text-xs text-zinc-500">Mensagens e tarefas recentes das suas equipes</p>
                         </div>
                     </div>
                     <Link
@@ -632,47 +704,79 @@ export default function Home() {
                     </Link>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className="bg-zinc-50 border border-zinc-200/60 rounded-xl p-3.5 flex items-start space-x-3">
-                        <img src="/Avatar2.svg" alt="Camila" className="w-8 h-8 rounded-full shrink-0 mt-0.5" />
-                        <div className="min-w-0">
-                            <p className="text-xs text-zinc-800 font-medium leading-snug">
-                                <span className="font-bold text-zinc-900">Camila Duarte</span> concluiu a tarefa <span className="font-semibold text-brand-blue">Autenticação OAuth2</span>
-                            </p>
-                            <span className="text-[10px] text-zinc-400 mt-1 block">Há 18 minutos</span>
-                        </div>
+                {loadingActivities ? (
+                    <p className="rounded-xl bg-zinc-50 px-4 py-8 text-center text-sm text-zinc-500">
+                        Carregando atividades recentes...
+                    </p>
+                ) : activitiesError ? (
+                    <p
+                        role="alert"
+                        className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                    >
+                        {activitiesError}
+                    </p>
+                ) : recentActivities.length === 0 ? (
+                    <p className="rounded-xl bg-zinc-50 px-4 py-8 text-center text-sm text-zinc-500">
+                        Nenhuma atividade recente.
+                    </p>
+                ) : (
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+                        {recentActivities.map((activity) => (
+                            <Link
+                                key={activity.id}
+                                href={activity.href}
+                                className="flex min-w-0 items-start gap-3 rounded-xl border border-zinc-200/60 bg-zinc-50 p-3.5 transition hover:border-brand-rock hover:bg-white"
+                            >
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-blue/10 text-xs font-bold text-brand-blue">
+                                    {activity.kind === "message"
+                                        ? (activity.actor_name?.charAt(0) || "M").toUpperCase()
+                                        : "T"}
+                                </span>
+                                <span className="min-w-0">
+                                    {activity.kind === "message" ? (
+                                        <>
+                                            <span className="block text-xs leading-snug text-zinc-800">
+                                                <strong className="text-zinc-900">
+                                                    {activity.actor_name}
+                                                </strong>{" "}
+                                                enviou uma mensagem em{" "}
+                                                <strong className="text-brand-blue">
+                                                    {activity.team_name || "uma equipe"}
+                                                </strong>
+                                            </span>
+                                            <span className="mt-1 block line-clamp-2 break-words text-xs text-zinc-600">
+                                                {activity.content}
+                                            </span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <span className="block text-xs leading-snug text-zinc-800">
+                                                Tarefa{" "}
+                                                <strong className="text-zinc-900">
+                                                    {activity.task_title}
+                                                </strong>{" "}
+                                                {activity.action === "created"
+                                                    ? "criada em"
+                                                    : "atualizada em"}{" "}
+                                                <strong className="text-brand-blue">
+                                                    {activity.project_name || "um projeto"}
+                                                </strong>
+                                            </span>
+                                            {activity.status && (
+                                                <span className="mt-1 block text-xs text-zinc-600">
+                                                    Status: {getStatusLabel(activity.status).label}
+                                                </span>
+                                            )}
+                                        </>
+                                    )}
+                                    <span className="mt-1 block text-[10px] text-zinc-400">
+                                        {formatActivityTime(activity.occurred_at)}
+                                    </span>
+                                </span>
+                            </Link>
+                        ))}
                     </div>
-
-                    <div className="bg-zinc-50 border border-zinc-200/60 rounded-xl p-3.5 flex items-start space-x-3">
-                        <img src="/Avatar3.svg" alt="Lucas" className="w-8 h-8 rounded-full shrink-0 mt-0.5" />
-                        <div className="min-w-0">
-                            <p className="text-xs text-zinc-800 font-medium leading-snug">
-                                <span className="font-bold text-zinc-900">Lucas Ferreira</span> moveu tarefa para <span className="font-semibold text-amber-700">Em Progresso</span>
-                            </p>
-                            <span className="text-[10px] text-zinc-400 mt-1 block">Há 42 minutos</span>
-                        </div>
-                    </div>
-
-                    <div className="bg-zinc-50 border border-zinc-200/60 rounded-xl p-3.5 flex items-start space-x-3">
-                        <img src="/Avatar3.svg" alt="Gabriel" className="w-8 h-8 rounded-full shrink-0 mt-0.5" />
-                        <div className="min-w-0">
-                            <p className="text-xs text-zinc-800 font-medium leading-snug">
-                                <span className="font-bold text-zinc-900">Gabriel Costa</span> atualizou schema no <span className="font-semibold text-brand-blue">Power BI Analytics</span>
-                            </p>
-                            <span className="text-[10px] text-zinc-400 mt-1 block">Há 2 horas</span>
-                        </div>
-                    </div>
-
-                    <div className="bg-zinc-50 border border-zinc-200/60 rounded-xl p-3.5 flex items-start space-x-3">
-                        <img src="/Avatar1.svg" alt="Rafael" className="w-8 h-8 rounded-full shrink-0 mt-0.5" />
-                        <div className="min-w-0">
-                            <p className="text-xs text-zinc-800 font-medium leading-snug">
-                                <span className="font-bold text-zinc-900">Rafael Oliveira</span> publicou pauta da <span className="font-semibold text-brand-blue">Sprint Review Q3</span>
-                            </p>
-                            <span className="text-[10px] text-zinc-400 mt-1 block">Há 3 horas</span>
-                        </div>
-                    </div>
-                </div>
+                )}
             </div>
 
             <NotificationsModal

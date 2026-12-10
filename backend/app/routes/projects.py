@@ -1,10 +1,13 @@
 import logging
+from datetime import datetime, timezone
 from typing import List, Optional
 from urllib.parse import unquote, urlparse
 from uuid import uuid4
-from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile, status
 from app.config import SUPABASE_URL
 from app.database import db, get_supabase_admin_client
+from app.routes.auth import get_current_user
+from app.schemas.auth import UserResponse
 from app.schemas.projects import (
     ProjectCreate,
     ProjectDeleteRequest,
@@ -13,6 +16,7 @@ from app.schemas.projects import (
     ProjectResponse,
     ProjectUpdate,
 )
+from app.schemas.tasks import TaskBase
 
 logger = logging.getLogger("uvicorn")
 
@@ -82,6 +86,29 @@ def _project_image_object_path(image_url: Optional[str]) -> Optional[str]:
         return None
 
     return unquote(image.path[len(bucket_prefix):])
+
+
+def _serialize_task(task):
+    return {
+        "id": task.id,
+        "kanban_id": task.kanban_id,
+        "title": task.title,
+        "description": task.description,
+        "status": task.status,
+        "priority": task.priority,
+        "due_date": str(task.due_date) if task.due_date else None,
+        "assignee_id": task.assigneeId,
+        "assignee": {
+            "id": task.assignee.id,
+            "email": task.assignee.email,
+            "first_name": task.assignee.firstName,
+            "last_name": task.assignee.lastName,
+            "full_name": f"{task.assignee.firstName} {task.assignee.lastName}".strip(),
+            "avatar_url": task.assignee.avatarUrl or task.assignee.defaultAvatar,
+        } if task.assignee else None,
+        "created_at": str(task.createdAt) if task.createdAt else None,
+        "updated_at": str(task.updatedAt) if task.updatedAt else None,
+    }
 
 
 @router.get("", response_model=List[ProjectResponse])
@@ -465,29 +492,7 @@ async def get_project_kanban(project_id: str):
     if not kanban:
         return {"id": None, "project_id": project_id, "tasks": []}
         
-    tasks = []
-    if kanban.tasks:
-        for t in kanban.tasks:
-            tasks.append({
-                "id": t.id,
-                "kanban_id": t.kanban_id,
-                "title": t.title,
-                "description": t.description,
-                "status": t.status,
-                "priority": t.priority,
-                "due_date": str(t.due_date) if t.due_date else None,
-                "assignee_id": t.assigneeId,
-                "assignee": {
-                    "id": t.assignee.id,
-                    "email": t.assignee.email,
-                    "first_name": t.assignee.firstName,
-                    "last_name": t.assignee.lastName,
-                    "full_name": f"{t.assignee.firstName} {t.assignee.lastName}".strip(),
-                    "avatar_url": t.assignee.avatarUrl or t.assignee.defaultAvatar
-                } if t.assignee else None,
-                "created_at": str(t.createdAt) if t.createdAt else None,
-                "updated_at": str(t.updatedAt) if t.updatedAt else None
-            })
+    tasks = [_serialize_task(task) for task in (kanban.tasks or [])]
         
     return {
         "id": kanban.id,
@@ -496,6 +501,75 @@ async def get_project_kanban(project_id: str):
         "updated_at": str(kanban.updated_at) if kanban.updated_at else None,
         "tasks": tasks
     }
+
+
+@router.post("/{project_id}/tasks", status_code=status.HTTP_201_CREATED)
+async def create_project_task(
+    project_id: str,
+    data: TaskBase,
+    current_user: UserResponse = Depends(get_current_user),
+):
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Banco de dados não conectado.",
+        )
+
+    project = await db.project.find_unique(where={"id": project_id})
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Projeto não encontrado.")
+
+    if not data.title.strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Informe o título da tarefa.")
+    if data.status not in {"todo", "in_progress", "review", "done"}:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Status inválido.")
+    if data.priority not in {"low", "medium", "high"}:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Prioridade inválida.")
+
+    teams = await db.team.find_many(
+        where={"projectId": project_id},
+        include={"owner": True, "members": True},
+    )
+    project_user_ids = {
+        user.id
+        for team in teams
+        for user in [team.owner, *team.members]
+    }
+    if current_user.id not in project_user_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Você não tem acesso para criar tarefas neste projeto.",
+        )
+    if data.assignee_id and data.assignee_id not in project_user_ids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="O responsável precisa pertencer a uma equipe deste projeto.",
+        )
+
+    kanban = await db.kanbans.find_unique(where={"project_id": project_id})
+    if not kanban:
+        kanban = await db.kanbans.create(
+            data={
+                "id": str(uuid4()),
+                "project_id": project_id,
+                "updated_at": datetime.now(timezone.utc),
+            }
+        )
+
+    task = await db.task.create(
+        data={
+            "kanban_id": kanban.id,
+            "title": data.title.strip(),
+            "description": data.description.strip() if data.description else None,
+            "status": data.status,
+            "priority": data.priority,
+            "due_date": data.due_date,
+            "assigneeId": data.assignee_id,
+        },
+        include={"assignee": True},
+    )
+    return _serialize_task(task)
+
 
 @router.get("/{project_id}/users")
 async def get_project_users(project_id: str):
@@ -510,22 +584,22 @@ async def get_project_users(project_id: str):
         
     teams = await db.team.find_many(
         where={"projectId": project_id},
-        include={"members": True}
+        include={"owner": True, "members": True}
     )
     users_dict = {}
     if teams:
         for team in teams:
-            if team.members:
-                for member in team.members:
-                    if member.id not in users_dict:
-                        users_dict[member.id] = {
-                            "id": member.id,
-                            "email": member.email,
-                            "first_name": member.firstName,
-                            "last_name": member.lastName,
-                            "full_name": f"{member.firstName} {member.lastName}".strip(),
-                            "avatar_url": member.avatarUrl or member.defaultAvatar,
-                            "role": member.role
-                        }
+            for member in [team.owner, *team.members]:
+                if member.id not in users_dict:
+                    users_dict[member.id] = {
+                        "id": member.id,
+                        "email": member.email,
+                        "first_name": member.firstName,
+                        "last_name": member.lastName,
+                        "full_name": f"{member.firstName} {member.lastName}".strip(),
+                        "avatar_url": member.avatarUrl or member.defaultAvatar,
+                        "role": member.role,
+                        "team_name": team.name,
+                    }
                 
     return list(users_dict.values())

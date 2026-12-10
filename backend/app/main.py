@@ -57,15 +57,6 @@ origins = set(ALLOWED_ORIGINS + [
     "http://127.0.0.1:3001"
 ])
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=list(origins),
-    allow_origin_regex=r"https://.*\.vercel\.app",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # Inclusão dos roteadores principais da API
 app.include_router(auth_router)
 app.include_router(users_router)
@@ -85,6 +76,15 @@ async def root():
         "docs": "/docs",
         "status": "running"
     }
+
+app = CORSMiddleware(
+    app=app,
+    allow_origins=list(origins),
+    allow_origin_regex=r"https://.*\.vercel\.app",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 if __name__ == "__main__":
     import uvicorn

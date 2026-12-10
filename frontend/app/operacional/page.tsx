@@ -5,7 +5,6 @@ import {
   FiActivity,
   FiAlertCircle,
   FiCalendar,
-  FiDollarSign,
   FiRefreshCw,
   FiUsers,
 } from "react-icons/fi";
@@ -24,15 +23,19 @@ interface MetricPoint {
 }
 
 interface OperationalMetrics {
-  project: ProjectOption;
-  summary: {
-    revenue_robux_total: number | null;
-    average_daily_active_users: number | null;
-  };
-  series: MetricPoint[];
+  projects: {
+    project: ProjectOption;
+    summary: {
+      revenue_robux_total: number | null;
+      average_daily_active_users: number | null;
+    };
+    series: MetricPoint[];
+  }[];
 }
 
 type MetricKey = "revenue_robux" | "daily_active_users";
+const MAX_SELECTED_PROJECTS = 4;
+const SERIES_COLORS = ["#16587B", "#84B3CE", "#141735", "#6B7280"];
 
 function toInputDate(date: Date): string {
   const year = date.getFullYear();
@@ -72,21 +75,38 @@ function formatChartDate(value: string): string {
 function MetricChart({
   title,
   description,
-  points,
+  projects,
   metric,
-  color,
   formatValue,
 }: {
   title: string;
   description: string;
-  points: MetricPoint[];
+  projects: OperationalMetrics["projects"];
   metric: MetricKey;
-  color: string;
   formatValue: (value: number) => string;
 }) {
-  const values = points
-    .map((point) => point[metric])
-    .filter((value): value is number => value !== null);
+  const chartSeries = projects.map((item, index) => {
+    const points = item.series.flatMap((point, pointIndex) => {
+      const value = point[metric];
+      if (value === null) return [];
+      const width = 900;
+      const paddingX = 28;
+      const usableWidth = width - paddingX * 2;
+      const x =
+        item.series.length === 1
+          ? width / 2
+          : paddingX + (pointIndex / (item.series.length - 1)) * usableWidth;
+      return [{ x, value, date: point.date }];
+    });
+    return {
+      project: item.project,
+      color: SERIES_COLORS[index],
+      points,
+    };
+  });
+  const values = chartSeries.flatMap((series) =>
+    series.points.map((point) => point.value)
+  );
 
   if (values.length === 0) {
     return (
@@ -106,18 +126,23 @@ function MetricChart({
   const paddingY = 24;
   const peakValue = Math.max(...values);
   const chartScale = peakValue || 1;
-  const usableWidth = width - paddingX * 2;
   const usableHeight = height - paddingY * 2;
-  const dataPoints = points.flatMap((point, index) => {
-    const value = point[metric];
-    if (value === null) return [];
-    const x =
-      points.length === 1
-        ? width / 2
-        : paddingX + (index / (points.length - 1)) * usableWidth;
-    const y = height - paddingY - (value / chartScale) * usableHeight;
-    return [{ x, y, value, date: point.date }];
-  });
+  const chartSeriesWithCoordinates = chartSeries.map((series) => ({
+    ...series,
+    points: series.points.map((point) => ({
+      ...point,
+      y: height - paddingY - (point.value / chartScale) * usableHeight,
+    })),
+  }));
+  const allDataPoints = chartSeriesWithCoordinates.flatMap((series) => series.points);
+  const firstDate = allDataPoints.reduce(
+    (first, point) => (point.date < first ? point.date : first),
+    allDataPoints[0].date
+  );
+  const lastDate = allDataPoints.reduce(
+    (last, point) => (point.date > last ? point.date : last),
+    allDataPoints[0].date
+  );
 
   return (
     <section className="rounded-3xl border border-gray-100 bg-white p-6 shadow-sm">
@@ -127,7 +152,7 @@ function MetricChart({
           <p className="mt-1 text-xs text-gray-500">{description}</p>
         </div>
         <span className="text-xs font-semibold text-gray-500">
-          Pico: {formatValue(peakValue)}
+          Pico entre projetos: {formatValue(peakValue)}
         </span>
       </div>
       <div className="mt-5 h-48 w-full">
@@ -152,35 +177,55 @@ function MetricChart({
               />
             );
           })}
-          {dataPoints.length > 1 && (
-            <polyline
-              points={dataPoints.map(({ x, y }) => `${x},${y}`).join(" ")}
-              fill="none"
-              stroke={color}
-              strokeWidth="4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-          {dataPoints.map(({ x, y, value, date }) => (
-            <circle
-              key={date}
-              cx={x}
-              cy={y}
-              r="4"
-              fill="white"
-              stroke={color}
-              strokeWidth="3"
-            >
-              <title>{`${formatChartDate(date)}: ${formatValue(value)}`}</title>
-            </circle>
+          {chartSeriesWithCoordinates.map((series) => (
+            <g key={series.project.id}>
+              {series.points.length > 1 && (
+                <polyline
+                  points={series.points.map(({ x, y }) => `${x},${y}`).join(" ")}
+                  fill="none"
+                  stroke={series.color}
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {series.points.map(({ x, y, value, date }) => (
+                <circle
+                  key={`${series.project.id}-${date}`}
+                  cx={x}
+                  cy={y}
+                  r="3"
+                  fill="white"
+                  stroke={series.color}
+                  strokeWidth="2"
+                >
+                  <title>
+                    {`${series.project.name} · ${formatChartDate(date)}: ${formatValue(value)}`}
+                  </title>
+                </circle>
+              ))}
+            </g>
           ))}
         </svg>
       </div>
       <div className="mt-1 flex justify-between text-[11px] font-medium text-gray-400">
-        <span>{formatChartDate(dataPoints[0].date)}</span>
-        <span>{formatChartDate(dataPoints[dataPoints.length - 1].date)}</span>
+        <span>{formatChartDate(firstDate)}</span>
+        <span>{formatChartDate(lastDate)}</span>
+      </div>
+      <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
+        {chartSeries.map((series) => (
+          <span
+            key={series.project.id}
+            className="inline-flex items-center gap-2 text-xs font-semibold text-gray-600"
+          >
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: series.color }}
+            />
+            {series.project.name}
+          </span>
+        ))}
       </div>
     </section>
   );
@@ -188,15 +233,27 @@ function MetricChart({
 
 export default function OperationalPage() {
   const [projects, setProjects] = useState<ProjectOption[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
   const [dateRange, setDateRange] = useState(getInitialDateRange);
-  const [metrics, setMetrics] = useState<OperationalMetrics | null>(null);
+  const [metrics, setMetrics] = useState<{
+    requestKey: string;
+    data: OperationalMetrics;
+  } | null>(null);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [loadingMetrics, setLoadingMetrics] = useState(false);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const today = toInputDate(new Date());
   const invalidDateRange = dateRange.start > dateRange.end;
+  const requestKey = JSON.stringify([
+    selectedProjectIds,
+    dateRange.start,
+    dateRange.end,
+  ]);
+  const displayedMetrics =
+    metrics?.requestKey === requestKey ? metrics.data : null;
+  const isLoadingMetrics =
+    loadingMetrics && selectedProjectIds.length > 0 && !invalidDateRange;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -212,7 +269,11 @@ export default function OperationalPage() {
         }
         const data: ProjectOption[] = await response.json();
         setProjects(data);
-        if (data.length > 0) setSelectedProjectId((current) => current || data[0].id);
+        if (data.length > 0) {
+          setSelectedProjectIds((current) =>
+            current.length > 0 ? current : [data[0].id]
+          );
+        }
       } catch (error) {
         if (controller.signal.aborted) return;
         setProjectsError(
@@ -228,17 +289,17 @@ export default function OperationalPage() {
   }, []);
 
   useEffect(() => {
-    if (!selectedProjectId || invalidDateRange) return;
+    if (selectedProjectIds.length === 0 || invalidDateRange) return;
     const controller = new AbortController();
 
     async function loadMetrics() {
       setLoadingMetrics(true);
       setMetricsError(null);
-      const params = new URLSearchParams({
-        project_id: selectedProjectId,
-        start_date: dateRange.start,
-        end_date: dateRange.end,
-      });
+      setMetrics(null);
+      const params = new URLSearchParams();
+      selectedProjectIds.forEach((projectId) => params.append("project_ids", projectId));
+      params.set("start_date", dateRange.start);
+      params.set("end_date", dateRange.end);
 
       try {
         const response = await fetch(
@@ -248,11 +309,13 @@ export default function OperationalPage() {
             signal: controller.signal,
           }
         );
-        const result = await response.json().catch(() => ({}));
+        const result: OperationalMetrics & { detail?: string } = await response.json();
         if (!response.ok) {
-          throw new Error(result.detail || "Não foi possível carregar as métricas.");
+          throw new Error(
+            result.detail || "Não foi possível carregar as métricas."
+          );
         }
-        setMetrics(result);
+        setMetrics({ requestKey, data: result });
       } catch (error) {
         if (controller.signal.aborted) return;
         setMetrics(null);
@@ -266,16 +329,17 @@ export default function OperationalPage() {
 
     loadMetrics();
     return () => controller.abort();
-  }, [selectedProjectId, dateRange.start, dateRange.end, invalidDateRange]);
+  }, [selectedProjectIds, dateRange.start, dateRange.end, invalidDateRange, requestKey]);
 
-  const revenueValue =
-    metrics?.summary.revenue_robux_total == null
-      ? "—"
-      : formatNumber(metrics.summary.revenue_robux_total);
-  const activePlayersValue =
-    metrics?.summary.average_daily_active_users == null
-      ? "—"
-      : formatNumber(metrics.summary.average_daily_active_users);
+  function toggleProject(projectId: string) {
+    setSelectedProjectIds((current) => {
+      if (current.includes(projectId)) {
+        return current.filter((id) => id !== projectId);
+      }
+      if (current.length >= MAX_SELECTED_PROJECTS) return current;
+      return [...current, projectId];
+    });
+  }
 
   return (
     <div className="min-h-full w-full bg-brand-cream px-6 py-8 md:px-12">
@@ -298,23 +362,51 @@ export default function OperationalPage() {
           </span>
         </header>
 
-        <section className="mb-6 grid gap-4 rounded-3xl border border-white/80 bg-white p-5 shadow-sm md:grid-cols-[minmax(220px,1.3fr)_1fr_1fr] md:items-end">
-          <label className="flex flex-col gap-2 text-xs font-bold uppercase tracking-wider text-gray-600">
-            Projeto / jogo
-            <select
-              value={selectedProjectId}
-              onChange={(event) => setSelectedProjectId(event.target.value)}
-              disabled={loadingProjects || projects.length === 0}
-              className="h-11 rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-semibold normal-case tracking-normal text-gray-800 outline-none transition focus:border-brand-rock focus:ring-2 focus:ring-brand-rock/30 disabled:opacity-60"
-            >
-              {projects.length === 0 && <option value="">Nenhum projeto disponível</option>}
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
+        <section className="mb-6 grid gap-5 rounded-3xl border border-white/80 bg-white p-5 shadow-sm xl:grid-cols-[minmax(0,1.5fr)_minmax(180px,0.7fr)_minmax(180px,0.7fr)] xl:items-end">
+          <fieldset className="min-w-0">
+            <legend className="mb-2 text-xs font-bold uppercase tracking-wider text-gray-600">
+              Projetos / jogos (até {MAX_SELECTED_PROJECTS})
+            </legend>
+            <div className="flex max-h-28 flex-wrap gap-2 overflow-y-auto">
+              {projects.map((project) => {
+                const checked = selectedProjectIds.includes(project.id);
+                const limitReached =
+                  selectedProjectIds.length >= MAX_SELECTED_PROJECTS && !checked;
+                return (
+                  <label
+                    key={project.id}
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+                      checked
+                        ? "border-brand-blue bg-brand-blue text-white"
+                        : "border-gray-200 bg-gray-50 text-gray-700 hover:border-brand-rock"
+                    } ${limitReached ? "cursor-not-allowed opacity-50" : ""}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={limitReached}
+                      onChange={() => toggleProject(project.id)}
+                      className="sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-4 w-4 items-center justify-center rounded border text-[10px] ${
+                        checked
+                          ? "border-white/80 bg-white text-brand-blue"
+                          : "border-gray-400 bg-white"
+                      }`}
+                    >
+                      {checked ? "✓" : ""}
+                    </span>
+                    {project.name}
+                  </label>
+                );
+              })}
+              {projects.length === 0 && (
+                <p className="text-sm text-gray-500">Nenhum projeto disponível.</p>
+              )}
+            </div>
+          </fieldset>
 
           <label className="flex flex-col gap-2 text-xs font-bold uppercase tracking-wider text-gray-600">
             De
@@ -369,7 +461,13 @@ export default function OperationalPage() {
           </div>
         )}
 
-        {metricsError && (
+        {projects.length > 0 && selectedProjectIds.length === 0 && (
+          <div className="mb-6 rounded-2xl border border-brand-rock/50 bg-white px-4 py-3 text-sm text-gray-600">
+            Selecione ao menos um projeto para ver as métricas.
+          </div>
+        )}
+
+        {metricsError && selectedProjectIds.length > 0 && !invalidDateRange && (
           <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-4 text-sm text-amber-900">
             <FiAlertCircle className="mt-0.5 shrink-0" />
             <p>{metricsError}</p>
@@ -386,43 +484,54 @@ export default function OperationalPage() {
           </div>
         ) : (
           <>
-            <div className="mb-6 grid gap-4 md:grid-cols-2">
-              <article className="rounded-3xl bg-[#141735] p-6 text-white shadow-lg">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-white/65">
-                      Receita no período
-                    </p>
-                    <p className="mt-3 text-3xl font-black tracking-tight">
-                      {loadingMetrics ? "..." : revenueValue}
-                    </p>
-                    <p className="mt-1 text-xs font-medium text-white/60">Robux</p>
+            <div className="mb-6 grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+              {(displayedMetrics?.projects ?? []).map((item, index) => (
+                <article
+                  key={item.project.id}
+                  className="rounded-3xl border border-brand-rock/40 bg-white p-5 shadow-sm"
+                  style={{ borderTopColor: SERIES_COLORS[index], borderTopWidth: 4 }}
+                >
+                  <div className="mb-5 flex items-start justify-between gap-3">
+                    <h2 className="min-w-0 break-words text-sm font-bold text-gray-800">
+                      {item.project.name}
+                    </h2>
+                    <span className="shrink-0 rounded-xl bg-brand-rock/20 p-2 text-brand-blue">
+                      <FiActivity size={17} />
+                    </span>
                   </div>
-                  <span className="rounded-2xl bg-white/10 p-3 text-brand-rock">
-                    <FiDollarSign size={22} />
-                  </span>
-                </div>
-              </article>
-
-              <article className="rounded-3xl border border-brand-rock/40 bg-white p-6 shadow-sm">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                      Média de jogadores ativos
-                    </p>
-                    <p className="mt-3 text-3xl font-black tracking-tight text-brand-blue">
-                      {loadingMetrics ? "..." : activePlayersValue}
-                    </p>
-                    <p className="mt-1 text-xs font-medium text-gray-500">DAU médio por dia</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-gray-500">
+                        Receita
+                      </p>
+                      <p className="mt-1 break-words text-lg font-black text-[#141735]">
+                        {isLoadingMetrics
+                          ? "..."
+                          : item.summary.revenue_robux_total == null
+                            ? "—"
+                            : formatNumber(item.summary.revenue_robux_total)}
+                      </p>
+                      <p className="text-[10px] text-gray-500">Robux</p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-gray-500">
+                        DAU médio
+                      </p>
+                      <p className="mt-1 break-words text-lg font-black text-brand-blue">
+                        {isLoadingMetrics
+                          ? "..."
+                          : item.summary.average_daily_active_users == null
+                            ? "—"
+                            : formatNumber(item.summary.average_daily_active_users)}
+                      </p>
+                      <p className="text-[10px] text-gray-500">jogadores / dia</p>
+                    </div>
                   </div>
-                  <span className="rounded-2xl bg-brand-rock/20 p-3 text-brand-blue">
-                    <FiUsers size={22} />
-                  </span>
-                </div>
-              </article>
+                </article>
+              ))}
             </div>
 
-            {loadingMetrics && (
+            {isLoadingMetrics && (
               <div className="mb-4 flex items-center gap-2 text-sm font-medium text-gray-500">
                 <FiRefreshCw className="animate-spin" size={15} />
                 Buscando métricas no Roblox...
@@ -432,18 +541,16 @@ export default function OperationalPage() {
             <div className="grid gap-4 xl:grid-cols-2">
               <MetricChart
                 title="Receita diária"
-                description="Robux recebidos em cada dia do período selecionado."
-                points={metrics?.series ?? []}
+                description="Compare os Robux recebidos por jogo em cada dia."
+                projects={displayedMetrics?.projects ?? []}
                 metric="revenue_robux"
-                color="#16587B"
                 formatValue={(value) => `${formatNumber(value)} Robux`}
               />
               <MetricChart
                 title="Jogadores ativos por dia"
-                description="Usuários únicos ativos diariamente (DAU)."
-                points={metrics?.series ?? []}
+                description="Compare o DAU diário de cada jogo. Os públicos não são somados."
+                projects={displayedMetrics?.projects ?? []}
                 metric="daily_active_users"
-                color="#84B3CE"
                 formatValue={(value) => formatNumber(value)}
               />
             </div>

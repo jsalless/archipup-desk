@@ -2,7 +2,12 @@ import asyncio
 import logging
 from fastapi import APIRouter, HTTPException, Depends, Header, status
 from typing import Optional
-from app.database import get_supabase_client, get_supabase_admin_client, db
+from app.database import (
+    create_supabase_auth_client,
+    get_supabase_client,
+    get_supabase_admin_client,
+    db,
+)
 from app.schemas.auth import (
     RegisterRequest,
     LoginRequest,
@@ -26,6 +31,37 @@ async def _execute_auth_call(fn):
             get_supabase_client(fresh=True)
             return await asyncio.to_thread(fn, get_supabase_client())
         raise
+
+async def _execute_login_call(fn):
+    """Executa login com cliente HTTP isolado para evitar cabeçalhos residuais."""
+    client = create_supabase_auth_client()
+    try:
+        try:
+            return await asyncio.to_thread(fn, client)
+        except Exception as error:
+            err_msg = str(error)
+            if not any(
+                keyword in err_msg
+                for keyword in (
+                    "EOF occurred",
+                    "SSLError",
+                    "connection",
+                    "Connection reset",
+                    "broken pipe",
+                    "RemoteDisconnected",
+                )
+            ):
+                raise
+            logger.warning(
+                "Falha temporária de conexão no login Supabase; tentando com cliente novo."
+            )
+            retry_client = create_supabase_auth_client()
+            try:
+                return await asyncio.to_thread(fn, retry_client)
+            finally:
+                retry_client.auth.close()
+    finally:
+        client.auth.close()
 
 async def _execute_admin_call(fn):
     """Executa uma chamada síncrona ao Supabase Admin com timeout e retry automático contra quedas de TLS/SSL."""
@@ -53,6 +89,53 @@ def get_current_token(authorization: Optional[str] = Header(None)) -> str:
             detail="Formato de token inválido. Use 'Bearer <token>'."
         )
     return parts[1]
+
+def sanitize_user_metadata(user_metadata: Optional[dict]) -> dict:
+    """Neutraliza imagens embutidas em qualquer nível dos metadados do usuário."""
+    def remove_embedded_images(value):
+        if isinstance(value, dict):
+            return {
+                key: (
+                    None
+                    if isinstance(item, str)
+                    and item.lstrip().lower().startswith("data:image/")
+                    else remove_embedded_images(item)
+                )
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [
+                remove_embedded_images(item)
+                for item in value
+                if not (
+                    isinstance(item, str)
+                    and item.lstrip().lower().startswith("data:image/")
+                )
+            ]
+        if isinstance(value, str) and value.lstrip().lower().startswith("data:image/"):
+            return None
+        return value
+
+    return remove_embedded_images(dict(user_metadata or {}))
+
+async def resolve_user_avatar(user_id: str, user_metadata: dict) -> tuple[str, str]:
+    default_avatar = user_metadata.get("default_avatar") or "/Avatar1.svg"
+    avatar_url = (
+        user_metadata.get("avatar_url")
+        or user_metadata.get("picture")
+        or user_metadata.get("avatar")
+    )
+    if not avatar_url and db is not None:
+        try:
+            profile = await db.user.find_unique(where={"id": user_id})
+            if profile:
+                avatar_url = getattr(profile, "avatarUrl", None)
+                default_avatar = (
+                    getattr(profile, "defaultAvatar", None) or default_avatar
+                )
+        except Exception as error:
+            logger.warning("Não foi possível carregar a foto do perfil: %s", error)
+    return avatar_url or default_avatar, default_avatar
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 async def register(data: RegisterRequest):
@@ -141,7 +224,7 @@ async def register(data: RegisterRequest):
                     "email": data.email,
                     "password": data.password
                 })
-            sign_in_res = await _execute_auth_call(_do_signin)
+            sign_in_res = await _execute_login_call(_do_signin)
             if sign_in_res.session:
                 access_token = sign_in_res.session.access_token
                 refresh_token = sign_in_res.session.refresh_token
@@ -193,7 +276,7 @@ async def login(data: LoginRequest):
                 "password": data.password
             })
 
-        res = await _execute_auth_call(_do_login)
+        res = await _execute_login_call(_do_login)
 
         if not res.session or not res.user:
             raise HTTPException(
@@ -202,13 +285,45 @@ async def login(data: LoginRequest):
             )
 
         user = res.user
-        meta = user.user_metadata or {}
+        original_meta = user.user_metadata or {}
+        meta = sanitize_user_metadata(original_meta)
+        if meta != original_meta:
+            def _do_sanitize_user(admin):
+                return admin.auth.admin.update_user_by_id(
+                    user.id,
+                    {"user_metadata": meta},
+                )
+
+            try:
+                await _execute_admin_call(_do_sanitize_user)
+            except Exception:
+                logger.exception(
+                    "Falha ao remover imagem incorporada dos metadados de autenticação."
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Não foi possível corrigir os metadados do perfil. Tente novamente.",
+                )
+
+            res = await _execute_login_call(_do_login)
+            if not res.session or not res.user:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Não foi possível renovar a sessão após corrigir o perfil.",
+                )
+            user = res.user
+            meta = sanitize_user_metadata(user.user_metadata)
+            if meta != (user.user_metadata or {}):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Os metadados do perfil ainda excedem o limite de autenticação.",
+                )
+
         first_name = meta.get("first_name")
         last_name = meta.get("last_name")
         full_name = meta.get("full_name") or (f"{first_name} {last_name}".strip() if (first_name or last_name) else None)
         role = (user.app_metadata or {}).get("role", "cliente")
-        default_avatar = meta.get("default_avatar") or "/Avatar1.svg"
-        avatar_url = meta.get("avatar_url") or meta.get("picture") or meta.get("avatar") or default_avatar
+        avatar_url, default_avatar = await resolve_user_avatar(user.id, meta)
 
         return AuthResponse(
             access_token=res.session.access_token,
@@ -223,7 +338,7 @@ async def login(data: LoginRequest):
                 avatar_url=avatar_url,
                 default_avatar=default_avatar,
                 created_at=str(user.created_at) if hasattr(user, "created_at") else None,
-                user_metadata=user.user_metadata,
+                user_metadata=meta,
                 app_metadata=user.app_metadata
             ),
             message="Login realizado com sucesso!"
@@ -261,13 +376,12 @@ async def get_current_user(token: str = Depends(get_current_token)):
                 detail="Sessão expirada ou inválida."
             )
 
-        meta = user.user_metadata or {}
+        meta = sanitize_user_metadata(user.user_metadata)
         first_name = meta.get("first_name")
         last_name = meta.get("last_name")
         full_name = meta.get("full_name") or (f"{first_name} {last_name}".strip() if (first_name or last_name) else None)
         role = (user.app_metadata or {}).get("role", "cliente")
-        default_avatar = meta.get("default_avatar") or "/Avatar1.svg"
-        avatar_url = meta.get("avatar_url") or meta.get("picture") or meta.get("avatar") or default_avatar
+        avatar_url, default_avatar = await resolve_user_avatar(user.id, meta)
 
         return UserResponse(
             id=user.id,
@@ -279,7 +393,7 @@ async def get_current_user(token: str = Depends(get_current_token)):
             avatar_url=avatar_url,
             default_avatar=default_avatar,
             created_at=str(user.created_at) if hasattr(user, "created_at") else None,
-            user_metadata=user.user_metadata,
+            user_metadata=meta,
             app_metadata=user.app_metadata
         )
 
