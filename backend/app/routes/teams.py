@@ -32,6 +32,9 @@ class AddMemberRequest(BaseModel):
 class TransferOwnershipRequest(BaseModel):
     new_owner_id: str
 
+class TeamMessageUpdateRequest(BaseModel):
+    content: str
+
 def get_optional_token(authorization: Optional[str] = Header(None)) -> Optional[str]:
     """Extrai o token Bearer se presente no cabeçalho."""
     if not authorization:
@@ -873,6 +876,56 @@ async def send_team_message(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Erro ao enviar mensagem: {str(e)}"
         )
+
+
+@router.patch("/{team_id}/messages/{message_id}", response_model=TeamMessageResponse)
+async def update_team_message(
+    team_id: str,
+    message_id: str,
+    data: TeamMessageUpdateRequest,
+    token: Optional[str] = Depends(get_optional_token),
+):
+    """Edita o conteúdo de uma mensagem enviada pelo usuário."""
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Banco de dados não conectado.",
+        )
+
+    sender_id = await resolve_current_user_id(token) if token else None
+    if not sender_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Autenticação necessária para editar mensagens.",
+        )
+
+    new_content = (data.content or "").strip()
+    if not new_content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O conteúdo da mensagem não pode ficar vazio.",
+        )
+
+    existing = await db.teammessage.find_unique(where={"id": message_id})
+    if not existing or existing.teamId != team_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Mensagem não encontrada.",
+        )
+
+    if existing.userId != sender_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Você só pode editar suas próprias mensagens.",
+        )
+
+    updated = await db.teammessage.update(
+        where={"id": message_id},
+        data={"content": new_content},
+        include={"user": True},
+    )
+    team = await db.team.find_unique(where={"id": team_id})
+    return format_message_response(updated, team_owner_id=team.ownerId if team else None)
 
 
 @router.post("/{team_id}/upload")

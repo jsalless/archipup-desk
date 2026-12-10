@@ -27,6 +27,7 @@ import {
   FiPaperclip,
   FiFileText,
   FiUploadCloud,
+  FiEdit2,
 } from "react-icons/fi";
 import { FaCrown } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
@@ -70,6 +71,7 @@ interface ChatMessage {
   content: string;
   channel: string;
   created_at?: string | null;
+  updated_at?: string | null;
   sender?: TeamMember | null;
   reactions?: Record<string, number>;
 }
@@ -547,7 +549,37 @@ export default function TeamChatPage() {
   const [pendingAttachments, setPendingAttachments] = useState<
     { url: string; name: string; kind: "image" | "video" | "file" }[]
   >([]);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleSaveEditMessage = async (msgId: string) => {
+    const trimmed = editingText.trim();
+    if (!trimmed || !teamId || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/teams/${teamId}/messages/${msgId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeader(),
+        },
+        body: JSON.stringify({ content: trimmed }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || "Erro ao editar mensagem.");
+      }
+      setMessages((prev) => prev.map((m) => (m.id === msgId ? data : m)));
+      setEditingMessageId(null);
+      setEditingText("");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Erro ao editar mensagem.");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const handleUploadFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
@@ -650,21 +682,35 @@ export default function TeamChatPage() {
 
       const pattern =
         knownNames.length > 0
-          ? new RegExp(`(@(?:${knownNames.join("|")}|[\\wÀ-ÿ.-]+))`, "gi")
-          : /(@[\wÀ-ÿ.-]+)/gi;
+          ? new RegExp(`(https?:\\/\\/[^\\s<]+|@(?:${knownNames.join("|")}|[\\wÀ-ÿ.-]+))`, "gi")
+          : /(https?:\/\/[^\s<]+|@[\wÀ-ÿ.-]+)/gi;
 
-      return text.split(pattern).map((part, idx) =>
-        part.startsWith("@") && part.length > 1 ? (
-          <span
-            key={`${keyPrefix}-${idx}`}
-            className="inline-block bg-brand-blue/30 text-brand-rock font-semibold px-1.5 py-0.5 rounded-md border border-brand-rock/30"
-          >
-            {part}
-          </span>
-        ) : (
-          <span key={`${keyPrefix}-${idx}`}>{part}</span>
-        )
-      );
+      return text.split(pattern).map((part, idx) => {
+        if (/^https?:\/\//i.test(part)) {
+          return (
+            <a
+              key={`${keyPrefix}-${idx}`}
+              href={part}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-brand-rock underline hover:text-white break-all"
+            >
+              {part}
+            </a>
+          );
+        }
+        if (part.startsWith("@") && part.length > 1) {
+          return (
+            <span
+              key={`${keyPrefix}-${idx}`}
+              className="inline-block bg-brand-blue/30 text-brand-rock font-semibold px-1.5 py-0.5 rounded-md border border-brand-rock/30"
+            >
+              {part}
+            </span>
+          );
+        }
+        return <span key={`${keyPrefix}-${idx}`}>{part}</span>;
+      });
     };
 
     while ((match = mediaRegex.exec(content)) !== null) {
@@ -769,7 +815,7 @@ export default function TeamChatPage() {
   };
 
   return (
-    <div className="flex h-screen w-full bg-[#121214] text-gray-100 overflow-hidden select-none font-sans">
+    <div className="flex h-screen w-full bg-[#121214] text-gray-100 overflow-hidden font-sans">
       {/* 1. SLACK WORKSPACE SIDEBAR (Canais e Integrantes) */}
       <aside className="w-72 bg-[#18181b] border-r border-zinc-800 flex flex-col shrink-0">
         {/* Topo da Sidebar: Identificação da Equipe */}
@@ -1067,65 +1113,136 @@ export default function TeamChatPage() {
               </p>
             </div>
           ) : (
-            filteredMessages.map((msg) => {
+            filteredMessages.map((msg, index) => {
+              const prevMsg = index > 0 ? filteredMessages[index - 1] : null;
+              const isStacked = Boolean(
+                prevMsg &&
+                  prevMsg.user_id === msg.user_id &&
+                  formatDateLabel(prevMsg.created_at) === formatDateLabel(msg.created_at) &&
+                  formatTime(prevMsg.created_at) === formatTime(msg.created_at)
+              );
               const isMe = msg.user_id === currentUserId;
               const senderName =
                 msg.sender?.full_name ||
                 msg.sender?.first_name ||
                 msg.sender?.email ||
                 "Integrante";
-              const isOwner = msg.user_id === team?.owner_id;
               const msgReactions = localReactions[msg.id] || {};
+              const isEdited = Boolean(
+                msg.updated_at &&
+                  msg.created_at &&
+                  new Date(msg.updated_at).getTime() - new Date(msg.created_at).getTime() > 1500
+              );
 
               return (
                 <div
                   key={msg.id}
-                  className="group relative flex items-start gap-3.5 p-3 rounded-2xl transition-all duration-150 hover:bg-zinc-800/40 border border-transparent"
+                  className={`group relative flex items-start gap-3.5 px-3 rounded-2xl transition-all duration-150 hover:bg-zinc-800/40 border border-transparent ${
+                    isStacked ? "py-1 -mt-2" : "py-2.5 mt-1"
+                  }`}
                 >
-                  {/* Avatar do Autor */}
-                  <div className="shrink-0 mt-0.5">
-                    <img
-                      src={msg.sender?.avatar_url || "/Avatar1.svg"}
-                      alt={senderName}
-                      className="w-10 h-10 rounded-xl object-cover border border-zinc-700/80 shadow-sm"
-                    />
+                  {/* Avatar do Autor (oculto quando empilhado) */}
+                  <div className="w-10 shrink-0 mt-0.5 flex justify-center">
+                    {!isStacked ? (
+                      <img
+                        src={msg.sender?.avatar_url || "/Avatar1.svg"}
+                        alt={senderName}
+                        className="w-10 h-10 rounded-xl object-cover border border-zinc-700/80 shadow-sm"
+                      />
+                    ) : (
+                      <span className="text-[10px] text-zinc-500 opacity-0 group-hover:opacity-100 transition-opacity select-none pt-1">
+                        {formatTime(msg.created_at)}
+                      </span>
+                    )}
                   </div>
 
                   {/* Conteúdo da Mensagem */}
-                  <div className="flex-1 min-w-0">
-                    {/* Header da Mensagem (Nome, Cargo, Data) */}
-                    <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <span className="font-bold text-white text-sm hover:underline cursor-pointer">
-                        {senderName}
-                      </span>
+                  <div className="flex-1 min-w-0 select-text">
+                    {/* Header da Mensagem (Nome, Data) */}
+                    {!isStacked && (
+                      <div className="flex items-center gap-2 flex-wrap mb-1">
+                        <span className="font-bold text-white text-sm hover:underline cursor-pointer">
+                          {senderName}
+                        </span>
 
-                      <span className="text-[11px] text-zinc-400 ml-auto sm:ml-0">
-                        {formatDateLabel(msg.created_at)} às {formatTime(msg.created_at)}
-                      </span>
-                    </div>
+                        <span className="text-[11px] text-zinc-400 ml-auto sm:ml-0">
+                          {formatDateLabel(msg.created_at)} às {formatTime(msg.created_at)}
+                        </span>
+                      </div>
+                    )}
 
-                    {/* Texto da Mensagem com suporte a quebras de linha e @menções */}
-                    <div className="text-zinc-200 text-sm leading-relaxed whitespace-pre-wrap break-words">
-                      {renderMessageContent(msg.content)}
-                    </div>
+                    {/* Modo de Edição Inline ou Conteúdo */}
+                    {editingMessageId === msg.id ? (
+                      <div className="space-y-2 mt-1">
+                        <textarea
+                          value={editingText}
+                          onChange={(e) => setEditingText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              handleSaveEditMessage(msg.id);
+                            } else if (e.key === "Escape") {
+                              setEditingMessageId(null);
+                              setEditingText("");
+                            }
+                          }}
+                          rows={2}
+                          autoFocus
+                          className="w-full rounded-xl bg-zinc-900 border border-brand-blue px-3 py-2 text-sm text-white focus:outline-none resize-none"
+                        />
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            disabled={savingEdit}
+                            onClick={() => handleSaveEditMessage(msg.id)}
+                            className="px-3 py-1 rounded-lg bg-brand-blue hover:bg-brand-blue-deep text-white font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {savingEdit ? "Salvando..." : "Salvar"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMessageId(null);
+                              setEditingText("");
+                            }}
+                            className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
+                          >
+                            Cancelar (Esc)
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="text-zinc-200 text-sm leading-relaxed whitespace-pre-wrap break-words">
+                          {renderMessageContent(msg.content)}
+                        </div>
+                        {isEdited && (
+                          <span className="block text-[10px] text-zinc-500 mt-0.5">
+                            (editado)
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {/* Barra de Reações / Badges de Emojis */}
-                    <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                      {Object.entries(msgReactions).map(([emoji, count]) => {
-                        if (count <= 0) return null;
-                        return (
-                          <button
-                            key={emoji}
-                            type="button"
-                            onClick={() => handleToggleReaction(msg.id, emoji)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-800 text-xs text-zinc-300 border border-zinc-700 hover:border-zinc-500 transition-all cursor-pointer"
-                          >
-                            <span>{emoji}</span>
-                            <span className="font-semibold text-[11px]">{count}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {Object.values(msgReactions).some((c) => c > 0) && (
+                      <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                        {Object.entries(msgReactions).map(([emoji, count]) => {
+                          if (count <= 0) return null;
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => handleToggleReaction(msg.id, emoji)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-800 text-xs text-zinc-300 border border-zinc-700 hover:border-zinc-500 transition-all cursor-pointer"
+                            >
+                              <span>{emoji}</span>
+                              <span className="font-semibold text-[11px]">{count}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   {/* Barra de Ações Rápidas Flutuante (Estilo Slack) */}
@@ -1142,6 +1259,21 @@ export default function TeamChatPage() {
                         {emoji}
                       </button>
                     ))}
+
+                    {/* Botão de Editar (apenas autor) */}
+                    {isMe && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMessageId(msg.id);
+                          setEditingText(msg.content);
+                        }}
+                        className="p-1 hover:bg-zinc-800 text-zinc-400 hover:text-white rounded transition-colors cursor-pointer"
+                        title="Editar mensagem"
+                      >
+                        <FiEdit2 size={13} />
+                      </button>
+                    )}
 
                     {/* Botão de Excluir (apenas autor ou dono) */}
                     {(isMe || currentUserId === team?.owner_id) && (
