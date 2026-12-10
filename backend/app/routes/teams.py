@@ -763,8 +763,9 @@ async def _dispatch_message_notifications(
     message_content: str,
 ):
     """Executa detecção de @menções e notificações da equipe em segundo plano após responder ao cliente."""
+    clean_body = re.sub(r"^\[reply:[^\]]+\]\n?", "", message_content)
     try:
-        content_lower = message_content.lower()
+        content_lower = clean_body.lower()
         if "@" in content_lower:
             team_with_members = await db.team.find_unique(
                 where={"id": team_id},
@@ -778,7 +779,7 @@ async def _dispatch_message_notifications(
                     if all(c.id != m.id for c in candidates):
                         candidates.append(m)
 
-                preview = message_content[:120] + ("..." if len(message_content) > 120 else "")
+                preview = clean_body[:120] + ("..." if len(clean_body) > 120 else "")
                 has_all_mention = bool(re.search(r"(?:^|\s)@all(?:\b|$)", content_lower))
 
                 for member in candidates:

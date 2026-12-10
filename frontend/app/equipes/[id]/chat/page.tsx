@@ -29,6 +29,7 @@ import {
   FiUploadCloud,
   FiEdit2,
   FiArrowDown,
+  FiCornerUpLeft,
 } from "react-icons/fi";
 import { FaCrown } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
@@ -431,10 +432,18 @@ export default function TeamChatPage() {
       const safeLabel = att.name.replace(/[\[\]|()]/g, "_");
       return `[media:${att.kind}|${safeLabel}](${att.url})`;
     });
-    const cleanContent = [trimmedText, ...attachmentMarkers].filter(Boolean).join("\n");
+    const bodyContent = [trimmedText, ...attachmentMarkers].filter(Boolean).join("\n");
+    let cleanContent = bodyContent;
+    if (replyingTo) {
+      const safeAuthor = replyingTo.authorName.replace(/[\[\]|]/g, " ").trim();
+      const safeAvatar = (replyingTo.avatarUrl || "/Avatar1.svg").replace(/[\[\]|]/g, "");
+      const safePreview = replyingTo.preview.replace(/[\[\]|\r\n]+/g, " ").trim().slice(0, 90);
+      cleanContent = `[reply:${replyingTo.id}|${safeAuthor}|${safeAvatar}|${safePreview}]\n${bodyContent}`;
+    }
 
     setSending(true);
     setPendingAttachments([]);
+    setReplyingTo(null);
 
     // Otimista: renderização imediata na UI
     const tempId = "temp-" + Date.now();
@@ -617,21 +626,56 @@ export default function TeamChatPage() {
   >([]);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [editingReplyPrefix, setEditingReplyPrefix] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<{
+    id: string;
+    authorName: string;
+    avatarUrl: string;
+    preview: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const parseReplyPrefix = (raw: string) => {
+    const match = raw.match(/^\[reply:([^|\]]+)\|([^|\]]*)\|([^|\]]*)\|([^\]]*)\]\n?/);
+    if (!match) {
+      return { reply: null, body: raw, rawPrefix: "" };
+    }
+    return {
+      reply: {
+        id: match[1],
+        authorName: match[2],
+        avatarUrl: match[3] || "/Avatar1.svg",
+        preview: match[4],
+      },
+      body: raw.slice(match[0].length),
+      rawPrefix: match[0],
+    };
+  };
+
+  const scrollToMessageById = (msgId: string) => {
+    const el = document.getElementById(`msg-${msgId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("bg-brand-blue/20");
+    window.setTimeout(() => {
+      el.classList.remove("bg-brand-blue/20");
+    }, 1400);
+  };
 
   const handleSaveEditMessage = async (msgId: string) => {
     const trimmed = editingText.trim();
     if (!trimmed || !teamId || savingEdit) return;
     setSavingEdit(true);
     try {
+      const finalContent = editingReplyPrefix ? `${editingReplyPrefix}${trimmed}` : trimmed;
       const res = await fetch(`${API_BASE_URL}/api/teams/${teamId}/messages/${msgId}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           ...getAuthHeader(),
         },
-        body: JSON.stringify({ content: trimmed }),
+        body: JSON.stringify({ content: finalContent }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -640,6 +684,7 @@ export default function TeamChatPage() {
       setMessages((prev) => prev.map((m) => (m.id === msgId ? data : m)));
       setEditingMessageId(null);
       setEditingText("");
+      setEditingReplyPrefix("");
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Erro ao editar mensagem.");
     } finally {
@@ -1243,9 +1288,11 @@ export default function TeamChatPage() {
             </div>
           ) : (
             filteredMessages.map((msg, index) => {
+              const { reply, body: messageBody, rawPrefix } = parseReplyPrefix(msg.content);
               const prevMsg = index > 0 ? filteredMessages[index - 1] : null;
               const isStacked = Boolean(
-                prevMsg &&
+                !reply &&
+                  prevMsg &&
                   prevMsg.user_id === msg.user_id &&
                   formatDateLabel(prevMsg.created_at) === formatDateLabel(msg.created_at) &&
                   formatTime(prevMsg.created_at) === formatTime(msg.created_at)
@@ -1266,10 +1313,35 @@ export default function TeamChatPage() {
               return (
                 <div
                   key={msg.id}
-                  className={`group relative flex items-start gap-3.5 px-3 rounded-2xl transition-all duration-150 hover:bg-zinc-800/40 border border-transparent ${
+                  id={`msg-${msg.id}`}
+                  className={`group relative flex flex-col px-3 rounded-2xl transition-all duration-150 hover:bg-zinc-800/40 border border-transparent ${
                     isStacked ? "py-1 -mt-2" : "py-2.5 mt-1"
                   }`}
                 >
+                  {/* Cabeçalho de Resposta estilo Discord */}
+                  {reply && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToMessageById(reply.id)}
+                      className="flex items-center gap-2 mb-1 pl-4 text-left group/reply cursor-pointer max-w-full"
+                      title="Ir para a mensagem original"
+                    >
+                      <span className="w-6 h-3 border-t-2 border-l-2 border-zinc-600 group-hover/reply:border-brand-rock rounded-tl-md shrink-0 mt-1.5" />
+                      <img
+                        src={reply.avatarUrl || "/Avatar1.svg"}
+                        alt={reply.authorName}
+                        className="w-4 h-4 rounded-full object-cover shrink-0 border border-zinc-700"
+                      />
+                      <span className="text-xs font-semibold text-brand-rock shrink-0">
+                        @{reply.authorName}
+                      </span>
+                      <span className="text-xs text-zinc-400 group-hover/reply:text-zinc-200 truncate">
+                        {reply.preview || "Mensagem"}
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="flex items-start gap-3.5">
                   {/* Avatar do Autor (oculto quando empilhado) */}
                   <div className="w-10 shrink-0 mt-0.5 flex justify-center">
                     {!isStacked ? (
@@ -1313,6 +1385,7 @@ export default function TeamChatPage() {
                             } else if (e.key === "Escape") {
                               setEditingMessageId(null);
                               setEditingText("");
+                              setEditingReplyPrefix("");
                             }
                           }}
                           rows={2}
@@ -1333,6 +1406,7 @@ export default function TeamChatPage() {
                             onClick={() => {
                               setEditingMessageId(null);
                               setEditingText("");
+                              setEditingReplyPrefix("");
                             }}
                             className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
                           >
@@ -1343,7 +1417,7 @@ export default function TeamChatPage() {
                     ) : (
                       <div>
                         <div className="text-zinc-200 text-sm leading-relaxed whitespace-pre-wrap break-words">
-                          {renderMessageContent(msg.content)}
+                          {renderMessageContent(messageBody)}
                         </div>
                         {isEdited && (
                           <span className="block text-[10px] text-zinc-500 mt-0.5">
@@ -1373,6 +1447,7 @@ export default function TeamChatPage() {
                       </div>
                     )}
                   </div>
+                  </div>
 
                   {/* Barra de Ações Rápidas Flutuante (Estilo Slack) */}
                   <div className="absolute right-3 -top-3 hidden group-hover:flex items-center gap-1 bg-zinc-900 border border-zinc-700 rounded-xl px-2 py-1 shadow-xl z-10">
@@ -1389,13 +1464,36 @@ export default function TeamChatPage() {
                       </button>
                     ))}
 
+                    {/* Botão de Responder */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleanPreview = messageBody
+                          .replace(/\[media:(image|video|file)\|([^\]]+)\]\([^)]+\)/g, "📎 $2")
+                          .replace(/\s+/g, " ")
+                          .trim();
+                        setReplyingTo({
+                          id: msg.id,
+                          authorName: senderName,
+                          avatarUrl: msg.sender?.avatar_url || "/Avatar1.svg",
+                          preview: cleanPreview || "Mensagem",
+                        });
+                        textareaRef.current?.focus();
+                      }}
+                      className="p-1 hover:bg-zinc-800 text-zinc-400 hover:text-brand-rock rounded transition-colors cursor-pointer"
+                      title="Responder mensagem"
+                    >
+                      <FiCornerUpLeft size={13} />
+                    </button>
+
                     {/* Botão de Editar (apenas autor) */}
                     {isMe && (
                       <button
                         type="button"
                         onClick={() => {
                           setEditingMessageId(msg.id);
-                          setEditingText(msg.content);
+                          setEditingText(messageBody);
+                          setEditingReplyPrefix(rawPrefix);
                         }}
                         className="p-1 hover:bg-zinc-800 text-zinc-400 hover:text-white rounded transition-colors cursor-pointer"
                         title="Editar mensagem"
@@ -1506,6 +1604,30 @@ export default function TeamChatPage() {
                 </button>
               </div>
             </div>
+
+            {/* Barra de Resposta Ativa */}
+            {replyingTo && (
+              <div className="px-3.5 py-2 border-b border-zinc-800/80 bg-zinc-900/70 flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FiCornerUpLeft size={13} className="text-brand-rock shrink-0" />
+                  <span className="text-zinc-400 shrink-0">Respondendo a</span>
+                  <span className="font-bold text-brand-rock shrink-0">
+                    @{replyingTo.authorName}
+                  </span>
+                  <span className="text-zinc-400 truncate">
+                    {replyingTo.preview}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyingTo(null)}
+                  className="p-1 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 cursor-pointer shrink-0"
+                  title="Cancelar resposta"
+                >
+                  <FiX size={14} />
+                </button>
+              </div>
+            )}
 
             {/* Caixa de Texto Multilinha */}
             <div className="p-3 relative">
