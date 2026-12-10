@@ -498,10 +498,9 @@ export default function TeamChatPage() {
     const bodyContent = [trimmedText, ...attachmentMarkers].filter(Boolean).join("\n");
     let cleanContent = bodyContent;
     if (replyingTo) {
-      const safeAuthor = replyingTo.authorName.replace(/[\[\]|]/g, " ").trim();
-      const safeAvatar = (replyingTo.avatarUrl || "/Avatar1.svg").replace(/[\[\]|]/g, "");
+      const safeAuthor = replyingTo.authorName.replace(/[\[\]|]/g, " ").trim().slice(0, 60);
       const safePreview = replyingTo.preview.replace(/[\[\]|\r\n]+/g, " ").trim().slice(0, 90);
-      cleanContent = `[reply:${replyingTo.id}|${safeAuthor}|${safeAvatar}|${safePreview}]\n${bodyContent}`;
+      cleanContent = `[reply:${replyingTo.id}|${safeAuthor}|${safePreview}]\n${bodyContent}`;
     }
 
     setSending(true);
@@ -552,7 +551,11 @@ export default function TeamChatPage() {
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || "Erro ao enviar mensagem.");
+        const detailMsg =
+          typeof errData.detail === "string"
+            ? errData.detail
+            : "Erro ao enviar mensagem.";
+        throw new Error(detailMsg);
       }
 
       const created: ChatMessage = await res.json();
@@ -569,7 +572,7 @@ export default function TeamChatPage() {
       toast.error(err.message || "Não foi possível enviar a mensagem.");
       // Remove a otimista em caso de erro
       setMessages((prev) => prev.filter((msg) => msg.id !== tempId));
-      setInputText(cleanContent);
+      setInputText(trimmedText);
     } finally {
       setSending(false);
     }
@@ -700,6 +703,7 @@ export default function TeamChatPage() {
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
   const [editingReplyPrefix, setEditingReplyPrefix] = useState("");
+  const [editingMediaSuffix, setEditingMediaSuffix] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [replyingTo, setReplyingTo] = useState<{
     id: string;
@@ -710,19 +714,52 @@ export default function TeamChatPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const parseReplyPrefix = (raw: string) => {
-    const match = raw.match(/^\[reply:([^|\]]+)\|([^|\]]*)\|([^|\]]*)\|([^\]]*)\]\n?/);
-    if (!match) {
-      return { reply: null, body: raw, rawPrefix: "" };
+    // Suporta formato novo [reply:id|author|preview] e formato antigo [reply:id|author|avatar|preview]
+    const match4 = raw.match(/^\[reply:([^|\]]+)\|([^|\]]*)\|([^|\]]*)\|([^\]]*)\]\n?/);
+    if (match4) {
+      const authorName = match4[2];
+      const matchedParticipant = teamParticipants.find(
+        (p) => (p.full_name || p.email).toLowerCase() === authorName.toLowerCase()
+      );
+      return {
+        reply: {
+          id: match4[1],
+          authorName,
+          avatarUrl: matchedParticipant?.avatar_url || "/Avatar1.svg",
+          preview: match4[4],
+        },
+        body: raw.slice(match4[0].length),
+        rawPrefix: match4[0],
+      };
     }
+    const match3 = raw.match(/^\[reply:([^|\]]+)\|([^|\]]*)\|([^\]]*)\]\n?/);
+    if (match3) {
+      const authorName = match3[2];
+      const matchedParticipant = teamParticipants.find(
+        (p) => (p.full_name || p.email).toLowerCase() === authorName.toLowerCase()
+      );
+      return {
+        reply: {
+          id: match3[1],
+          authorName,
+          avatarUrl: matchedParticipant?.avatar_url || "/Avatar1.svg",
+          preview: match3[3],
+        },
+        body: raw.slice(match3[0].length),
+        rawPrefix: match3[0],
+      };
+    }
+    return { reply: null, body: raw, rawPrefix: "" };
+  };
+
+  const splitTextAndMedia = (body: string) => {
+    const mediaMatches = body.match(/\[media:(?:image|video|file)\|[^\]]+\]\(https?:\/\/[^\s)]+\)/g) || [];
+    const textOnly = body
+      .replace(/\[media:(?:image|video|file)\|[^\]]+\]\(https?:\/\/[^\s)]+\)/g, "")
+      .trim();
     return {
-      reply: {
-        id: match[1],
-        authorName: match[2],
-        avatarUrl: match[3] || "/Avatar1.svg",
-        preview: match[4],
-      },
-      body: raw.slice(match[0].length),
-      rawPrefix: match[0],
+      textOnly,
+      mediaSuffix: mediaMatches.join("\n"),
     };
   };
 
@@ -738,10 +775,11 @@ export default function TeamChatPage() {
 
   const handleSaveEditMessage = async (msgId: string) => {
     const trimmed = editingText.trim();
-    if (!trimmed || !teamId || savingEdit) return;
+    if ((!trimmed && !editingMediaSuffix) || !teamId || savingEdit) return;
     setSavingEdit(true);
     try {
-      const finalContent = editingReplyPrefix ? `${editingReplyPrefix}${trimmed}` : trimmed;
+      const bodyWithMedia = [trimmed, editingMediaSuffix].filter(Boolean).join("\n");
+      const finalContent = editingReplyPrefix ? `${editingReplyPrefix}${bodyWithMedia}` : bodyWithMedia;
       const res = await fetch(`${API_BASE_URL}/api/teams/${teamId}/messages/${msgId}`, {
         method: "PATCH",
         headers: {
@@ -752,7 +790,9 @@ export default function TeamChatPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || "Erro ao editar mensagem.");
+        const errMsg =
+          typeof data.detail === "string" ? data.detail : "Erro ao editar mensagem.";
+        throw new Error(errMsg);
       }
       setMessages((prev) => prev.map((m) => (m.id === msgId ? data : m)));
       realtimeChannelRef.current?.send({
@@ -763,6 +803,7 @@ export default function TeamChatPage() {
       setEditingMessageId(null);
       setEditingText("");
       setEditingReplyPrefix("");
+      setEditingMediaSuffix("");
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Erro ao editar mensagem.");
     } finally {
@@ -1464,12 +1505,18 @@ export default function TeamChatPage() {
                               setEditingMessageId(null);
                               setEditingText("");
                               setEditingReplyPrefix("");
+                              setEditingMediaSuffix("");
                             }
                           }}
                           rows={2}
                           autoFocus
                           className="w-full rounded-xl bg-zinc-900 border border-brand-blue px-3 py-2 text-sm text-white focus:outline-none resize-none"
                         />
+                        {editingMediaSuffix && (
+                          <div className="pointer-events-none opacity-85">
+                            {renderMessageContent(editingMediaSuffix)}
+                          </div>
+                        )}
                         <div className="flex items-center gap-2 text-[11px]">
                           <button
                             type="button"
@@ -1485,6 +1532,7 @@ export default function TeamChatPage() {
                               setEditingMessageId(null);
                               setEditingText("");
                               setEditingReplyPrefix("");
+                              setEditingMediaSuffix("");
                             }}
                             className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
                           >
@@ -1569,9 +1617,11 @@ export default function TeamChatPage() {
                       <button
                         type="button"
                         onClick={() => {
+                          const { textOnly, mediaSuffix } = splitTextAndMedia(messageBody);
                           setEditingMessageId(msg.id);
-                          setEditingText(messageBody);
+                          setEditingText(textOnly);
                           setEditingReplyPrefix(rawPrefix);
+                          setEditingMediaSuffix(mediaSuffix);
                         }}
                         className="p-1 hover:bg-zinc-800 text-zinc-400 hover:text-white rounded transition-colors cursor-pointer"
                         title="Editar mensagem"
